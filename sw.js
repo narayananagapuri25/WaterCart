@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = "watercart-shell-v5";
+const CACHE_NAME = "watercart-shell-v6";
 const APP_SHELL = [
   "/",
   "/index.html",
@@ -63,4 +63,19 @@ self.addEventListener("fetch", event => {
       return cached || network;
     })
   );
+});
+self.addEventListener("notificationclick", event => {
+  const orderId = event.notification.data && event.notification.data.orderId;
+  event.notification.close();
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    for (const client of windows) {
+      if ("focus" in client) {
+        await client.focus();
+        if (orderId) client.postMessage({ type: "WATERCART_OPEN_ORDER", orderId });
+        return;
+      }
+    }
+    await self.clients.openWindow("/");
+  })());
 });
