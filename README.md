@@ -78,7 +78,7 @@ PINs are stored as PBKDF2-SHA-256 hashes with per-user random salts. Session tok
 - Test a real inbound message and confirm one Pending order appears, then test duplicate webhook delivery.
 - Test Admin-to-salesperson assignment and the complete delivery lifecycle on real devices.
 - Add media download/location parsing if the business workflow needs it.
-- Configure encrypted Pages secrets VAPID_PRIVATE_KEY and VAPID_PUBLIC_KEY plus the VAPID_SUBJECT variable to activate background push delivery.
+- Background push keys are generated automatically by the API and encrypted at rest using the existing BOOTSTRAP_SECRET. No VAPID key needs to be copied into GitHub or manually added to Cloudflare.
 
 ## Local preview
 
@@ -93,11 +93,10 @@ Open http://localhost:8080. Authenticated API features require the deployed Clou
 
 ## Background Web Push setup
 
-WaterCart uses standards-based Web Push with VAPID. Add these values to Cloudflare Pages → Settings → Variables and Secrets (Production):
-- Encrypted secret VAPID_PRIVATE_KEY — generated PKCS#8 P-256 private key in base64url form.
-- Variable VAPID_PUBLIC_KEY — matching uncompressed P-256 public key in base64url form.
-- Variable VAPID_SUBJECT — a contact URI such as mailto:admin@watercart.pages.dev.
+WaterCart provisions its own P-256 VAPID key pair automatically the first time an authenticated device requests `/api/push/public-key`. The private key is encrypted with AES-GCM using a key derived from the existing Cloudflare Pages `BOOTSTRAP_SECRET`, then stored encrypted in the D1 `push_vapid_keys` table. Only the public key is returned to the browser. No private key is included in the repository, frontend bundle, or phone.
 
-Each Admin and salesperson must sign in on each phone, open Notifications, tap Enable alerts, and allow notifications. A device subscription is saved against that account in D1. New order, assignment and delivery notifications are sent by the API directly to the browser push service, which wakes the service worker when the app is closed. Push messages intentionally contain no customer data; the service worker displays a generic WaterCart alert. Tap it to open the app and view the order after signing in if needed.
+**Keep `BOOTSTRAP_SECRET` stable.** WaterCart needs it to decrypt its stored VAPID private key. If it is changed or removed, background push signing will stop until the key is re-provisioned and devices subscribe again.
 
-Android Chrome supports Web Push. On iPhone/iPad, install the PWA to the Home Screen and enable notifications for the installed app. Browser/device power-saving settings may still delay delivery.
+Push payloads are encrypted using the Web Push `aes128gcm` content encoding. Each Admin and salesperson signs in on each device, opens Notifications, taps Enable alerts, and allows notifications. Subscriptions are stored per account and device in D1. New-order, assignment, and delivery-status notifications can then reach subscribed devices while WaterCart is closed, subject to browser and operating-system delivery policies.
+
+Android Chrome supports Web Push. On iPhone/iPad, install the PWA to the Home Screen and enable notifications for the installed app.
