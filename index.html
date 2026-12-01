@@ -59,7 +59,7 @@
         <form id="login-form">
           <div class="login-fields">
             <div class="field"><label for="login-username">Username</label><input id="login-username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required placeholder="Enter your username"></div>
-            <div class="field"><label for="login-passcode">Passcode</label><input id="login-passcode" name="passcode" type="password" inputmode="numeric" autocomplete="current-password" minlength="4" maxlength="8" required placeholder="Enter your passcode"></div>
+            <div class="field"><label for="login-passcode">Passcode</label><input id="login-passcode" name="passcode" type="password" inputmode="numeric" autocomplete="current-password" minlength="6" maxlength="12" required placeholder="Enter your passcode"></div>
           </div>
           <div id="login-error" class="small" style="color:#c53c4b;text-align:center;min-height:18px;margin:-4px 0 12px"></div>
           <button class="btn btn-primary login-submit" type="submit">Login <span aria-hidden="true">›</span></button>
@@ -134,12 +134,30 @@
     function itemSummary(order){return order.items&&order.items.length?order.items.map(function(x){return x.qty+" × "+x.name;}).join(", "):(order.rawMessage||"Details pending review");}
     function statusClass(status){if(status==="Delivered")return"green";if(status==="Pending")return"blue";if(status==="Confirmed")return"green";if(status==="Assigned")return"purple";if(status==="Out for Delivery")return"orange";if(status==="Delivery Failed")return"red";return"gray";}
     function setLoginMessage(message){document.getElementById("login-error").textContent=message||"";}
-    document.getElementById("login-form").addEventListener("submit",function(e){
-      e.preventDefault();if(pinLocked)return;const username=document.getElementById("login-username").value.trim().toLowerCase(),passcode=document.getElementById("login-passcode").value;
+    async function loadAccountState(){
+      const response=await fetch("/api/state",{credentials:"same-origin",cache:"no-store"});
+      if(!response.ok)throw new Error("Could not load your WaterCart account data.");
+      const data=await response.json();
+      state={orders:Array.isArray(data.orders)?data.orders:[],users:Array.isArray(data.users)?data.users:[],notifications:Array.isArray(data.notifications)?data.notifications:[],settings:Object.assign({businessName:"WaterCart",businessPhone:"",businessAddress:"",whatsappNumber:"",deliveryFee:0,freeDeliveryAbove:0,deliveryRadius:5,notifyNewOrder:true,notifyAssigned:true,notifyDeliveryUpdates:true},data.settings||{}),lastOrderNumber:1000};
+    }
+    document.getElementById("login-form").addEventListener("submit",async function(e){
+      e.preventDefault();if(pinLocked)return;
+      const username=document.getElementById("login-username").value.trim(),passcode=document.getElementById("login-passcode").value;
       if(!username||!passcode){setLoginMessage("Enter your username and passcode.");return;}
-      const user=DEMO_USERS.concat(state.users).find(function(u){return String(u.username||"").toLowerCase()===username&&u.pin===passcode&&(u.role==="admin"||u.active);});
-      if(!user){setLoginMessage("Username or passcode is incorrect, or this account is inactive.");document.getElementById("login-passcode").value="";document.getElementById("login-passcode").focus();return;}
-      currentUser={id:user.id,name:user.name,role:user.role};currentPage=user.role==="admin"?"dashboard":"deliveries";try{sessionStorage.setItem(SESSION_KEY,JSON.stringify({userId:user.id,page:currentPage}));}catch(e){}setLoginMessage("");document.getElementById("login-form").reset();showApp();
+      const submit=this.querySelector('button[type="submit"]');if(submit){submit.disabled=true;submit.textContent="Signing in…";}
+      try{
+        const response=await fetch("/api/login",{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json"},body:JSON.stringify({username:username,pin:passcode})});
+        const result=await response.json().catch(function(){return {};});
+        if(!response.ok)throw new Error(result.error||"Sign in failed. Please check your credentials.");
+        currentUser=result.user;await loadAccountState();
+        currentPage=currentUser.role==="admin"?"dashboard":"deliveries";
+        try{sessionStorage.setItem(SESSION_KEY,JSON.stringify({userId:currentUser.id,page:currentPage}));}catch(ignore){}
+        setLoginMessage("");document.getElementById("login-form").reset();showApp();
+      }catch(error){
+        setLoginMessage(error.message||"Unable to sign in. Please try again.");
+        document.getElementById("login-passcode").value="";
+        document.getElementById("login-passcode").focus();
+      }finally{if(submit){submit.disabled=false;submit.textContent="Sign in";}}
     });
     function showLogin(){try{sessionStorage.removeItem(SESSION_KEY);}catch(e){}document.getElementById("app").classList.add("hidden");document.getElementById("login").classList.remove("hidden");currentUser=null;document.getElementById("login-form").reset();}
     function showApp(){document.getElementById("login").classList.add("hidden");document.getElementById("app").classList.remove("hidden");render();}
@@ -322,20 +340,19 @@
     let installPrompt=null;
     window.addEventListener("beforeinstallprompt",function(e){e.preventDefault();installPrompt=e;});
     async function installPwa(){if(installPrompt){installPrompt.prompt();await installPrompt.userChoice;installPrompt=null;}else{toast("Use your browser menu and choose Add to Home Screen / Install app.");}}
-    // Restore the authenticated user after a page reload in the same browser tab.
-    // The session is intentionally cleared by the explicit Logout action.
-    try{
-      const savedSession=JSON.parse(sessionStorage.getItem(SESSION_KEY)||"null");
-      if(savedSession&&savedSession.userId){
-        const savedUser=DEMO_USERS.concat(state.users).find(function(u){return u.id===savedSession.userId&&(u.role==="admin"||u.active);});
-        if(savedUser){
-          currentUser={id:savedUser.id,name:savedUser.name,role:savedUser.role};
-          const allowedPages=navItems().map(function(item){return item.id;});
-          currentPage=allowedPages.includes(savedSession.page)?savedSession.page:(savedUser.role==="admin"?"dashboard":"deliveries");
-          showApp();
-        }else{sessionStorage.removeItem(SESSION_KEY);}
-      }
-    }catch(e){try{sessionStorage.removeItem(SESSION_KEY);}catch(ignore){}}
+    // Restore the server-authenticated session after a refresh; the HttpOnly cookie is authoritative.
+    (async function restoreServerSession(){
+      try{
+        const response=await fetch("/api/me",{credentials:"same-origin",cache:"no-store"});
+        if(!response.ok){sessionStorage.removeItem(SESSION_KEY);return;}
+        const result=await response.json();currentUser=result.user;
+        await loadAccountState();
+        let savedSession=null;try{savedSession=JSON.parse(sessionStorage.getItem(SESSION_KEY)||"null");}catch(ignore){}
+        const allowedPages=navItems().map(function(item){return item.id;});
+        currentPage=savedSession&&allowedPages.includes(savedSession.page)?savedSession.page:(currentUser.role==="admin"?"dashboard":"deliveries");
+        showApp();
+      }catch(error){console.error("WaterCart session restore failed:",error);}
+    })();
     if("serviceWorker" in navigator){window.addEventListener("load",function(){navigator.serviceWorker.register("/sw.js").catch(function(){/* Offline support is optional in preview environments. */});});}
     document.addEventListener("keydown",function(e){if(e.key==="Escape")closeModal();});
   </script>
