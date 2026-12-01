@@ -134,12 +134,12 @@ async function handle(request, env) {
   if (path === "/api/me" && request.method === "GET") return json({ user: safeUser(user) });
   if (path === "/api/state" && request.method === "GET") return json(await getState(user, env));
   if (path === "/api/notifications/read-all" && request.method === "POST") {
-    await env.DB.prepare("UPDATE notifications SET read_at=CURRENT_TIMESTAMP WHERE user_id=? AND read_at IS NULL").bind(user.id).run();
+    await env.DB.prepare("UPDATE notifications SET read_at=CURRENT_TIMESTAMP WHERE (user_id=? OR user_id IS NULL) AND read_at IS NULL").bind(user.id).run();
     return json({ ok:true });
   }
   const notificationMatch = path.match(/^\/api\/notifications\/([A-Za-z0-9_-]+)\/read$/);
   if (notificationMatch && request.method === "POST") {
-    await env.DB.prepare("UPDATE notifications SET read_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?").bind(notificationMatch[1], user.id).run();
+    await env.DB.prepare("UPDATE notifications SET read_at=CURRENT_TIMESTAMP WHERE id=? AND (user_id=? OR user_id IS NULL)").bind(notificationMatch[1], user.id).run();
     return json({ ok:true });
   }
 
@@ -170,6 +170,7 @@ async function handle(request, env) {
   }
   if (orderMatch && request.method === "PATCH") {
     const id = orderMatch[1], d = await bodyJson(request);
+    if (!d || typeof d !== "object" || Array.isArray(d)) return fail("Invalid order update.");
     const order = await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(id).first();
     if (!order) return fail("Order not found.",404);
     if (user.role === "sales" && order.assignee_user_id !== user.id) return fail("This order is not assigned to your account.",403);
