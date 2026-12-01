@@ -66,16 +66,26 @@ async function handle(request, env) {
   }
 
   if (path === "/api/setup" && request.method === "POST") {
-    if (!env.BOOTSTRAP_SECRET) return fail("Initial setup is disabled. Add the BOOTSTRAP_SECRET Pages secret first.", 503);
-    if (request.headers.get("x-setup-secret") !== env.BOOTSTRAP_SECRET) return fail("Invalid setup secret.", 401);
-    const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM users").first();
-    if (count.n !== 0) return fail("Initial setup has already been completed.", 409);
-    const data = await bodyJson(request);
-    if (!data || !/^[a-z0-9._-]{3,32}$/i.test(String(data.username||"")) || !/^\d{6,12}$/.test(String(data.pin||"")) || !String(data.name||"").trim()) return fail("Provide a name, a valid username and a 6–12 digit admin PIN.");
-    const salt = randomHex(16), hash = await pinHash(String(data.pin), salt);
-    await env.DB.prepare("INSERT INTO users(id,username,name,phone,role,pin_salt,pin_hash,active) VALUES(?,?,?,?,?,?,?,1)")
-      .bind("usr_"+randomHex(12), String(data.username).toLowerCase(), String(data.name).trim(), String(data.phone||"").trim(), "admin", salt, hash).run();
-    return json({ ok: true, message: "Admin account created. Sign in using the new credentials." }, 201);
+    let setupStage = "checking setup configuration";
+    try {
+      if (!env.BOOTSTRAP_SECRET) return fail("Initial setup is disabled. Add the BOOTSTRAP_SECRET Pages secret first.", 503);
+      if (request.headers.get("x-setup-secret") !== env.BOOTSTRAP_SECRET) return fail("Invalid setup secret.", 401);
+      setupStage = "checking the users table";
+      const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM users").first();
+      if (count.n !== 0) return fail("Initial setup has already been completed.", 409);
+      setupStage = "validating the Admin details";
+      const data = await bodyJson(request);
+      if (!data || !/^[a-z0-9._-]{3,32}$/i.test(String(data.username||"")) || !/^\d{6,12}$/.test(String(data.pin||"")) || !String(data.name||"").trim()) return fail("Provide a name, a valid username and a 6–12 digit admin PIN.");
+      setupStage = "generating the secure PIN hash";
+      const salt = randomHex(16), hash = await pinHash(String(data.pin), salt);
+      setupStage = "saving the Admin account to D1";
+      await env.DB.prepare("INSERT INTO users(id,username,name,phone,role,pin_salt,pin_hash,active) VALUES(?,?,?,?,?,?,?,1)")
+        .bind("usr_"+randomHex(12), String(data.username).toLowerCase(), String(data.name).trim(), String(data.phone||"").trim(), "admin", salt, hash).run();
+      return json({ ok: true, message: "Admin account created. Sign in using the new credentials." }, 201);
+    } catch (error) {
+      console.error("WaterCart setup failed at stage:", setupStage, error?.stack || error?.message || String(error));
+      return fail("Admin setup failed while " + setupStage + ". Please share this message; do not share your PIN or setup secret.", 500);
+    }
   }
 
   if (path === "/api/login" && request.method === "POST") {
