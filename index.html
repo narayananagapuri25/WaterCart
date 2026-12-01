@@ -103,6 +103,7 @@
   <script>
     "use strict";
     const STORE_KEY = "watercart-demo-v1";
+    const SESSION_KEY = "watercart-session-v1";
     const DEMO_USERS = [{name:"Admin",username:"admin",role:"admin",pin:"2468",id:"admin",active:true}];
     const initialOrders = [
       {id:"WC1001",customer:"Ramesh Kumar",phone:"9876543210",items:[{name:"20L Water Can",qty:2}],address:"Brindavan Colony, Boduppal",lat:17.4145,lng:78.5848,status:"Pending",assignee:"",created:"10 min ago",source:"WhatsApp",note:"Please deliver near the main gate."},
@@ -138,9 +139,9 @@
       if(!username||!passcode){setLoginMessage("Enter your username and passcode.");return;}
       const user=DEMO_USERS.concat(state.users).find(function(u){return String(u.username||"").toLowerCase()===username&&u.pin===passcode&&(u.role==="admin"||u.active);});
       if(!user){setLoginMessage("Username or passcode is incorrect, or this account is inactive.");document.getElementById("login-passcode").value="";document.getElementById("login-passcode").focus();return;}
-      currentUser={id:user.id,name:user.name,role:user.role};currentPage=user.role==="admin"?"dashboard":"deliveries";setLoginMessage("");document.getElementById("login-form").reset();showApp();
+      currentUser={id:user.id,name:user.name,role:user.role};currentPage=user.role==="admin"?"dashboard":"deliveries";try{sessionStorage.setItem(SESSION_KEY,JSON.stringify({userId:user.id,page:currentPage}));}catch(e){}setLoginMessage("");document.getElementById("login-form").reset();showApp();
     });
-    function showLogin(){document.getElementById("app").classList.add("hidden");document.getElementById("login").classList.remove("hidden");currentUser=null;document.getElementById("login-form").reset();}
+    function showLogin(){try{sessionStorage.removeItem(SESSION_KEY);}catch(e){}document.getElementById("app").classList.add("hidden");document.getElementById("login").classList.remove("hidden");currentUser=null;document.getElementById("login-form").reset();}
     function showApp(){document.getElementById("login").classList.add("hidden");document.getElementById("app").classList.remove("hidden");render();}
     function logout(){showLogin();toast("You have been signed out.");}
     function toast(message,success){const root=document.getElementById("toast-root");root.innerHTML='<div class="toast '+(success?"success":"")+'">'+esc(message)+'</div>';setTimeout(function(){root.innerHTML="";},2800);}
@@ -148,6 +149,7 @@
     function navItems(){if(currentUser.role==="admin")return[{id:"dashboard",label:"Dashboard",icon:"home"},{id:"whatsapp",label:"WhatsApp Orders",icon:"chat"},{id:"confirm",label:"Confirm Orders",icon:"check"},{id:"assign",label:"Assign Salesperson",icon:"users"},{id:"tracking",label:"Delivery Tracking",icon:"pin"},{id:"customers",label:"Customers",icon:"users"},{id:"reports",label:"Reports",icon:"chart"},{id:"settings",label:"Settings",icon:"settings"}];return[{id:"deliveries",label:"My Deliveries",icon:"truck"},{id:"today",label:"Today's Orders",icon:"calendar"},{id:"history",label:"Delivery History",icon:"clock"},{id:"profile",label:"Profile",icon:"users"}];}
     function pageTitle(){const found=navItems().find(function(x){return x.id===currentPage;});return found?found.label:(currentUser.role==="admin"?"Dashboard":"My Deliveries");}
     function render(){
+      if(currentUser){try{sessionStorage.setItem(SESSION_KEY,JSON.stringify({userId:currentUser.id,page:currentPage}));}catch(e){}}
       const app=document.getElementById("app");
       const items=navItems();
       const sidebar=items.map(function(n){return'<button class="nav-btn '+(currentPage===n.id?"active":"")+'" data-page="'+n.id+'">'+icon(n.icon)+'<span>'+n.label+'</span></button>';}).join("");
@@ -319,6 +321,20 @@
     let installPrompt=null;
     window.addEventListener("beforeinstallprompt",function(e){e.preventDefault();installPrompt=e;});
     async function installPwa(){if(installPrompt){installPrompt.prompt();await installPrompt.userChoice;installPrompt=null;}else{toast("Use your browser menu and choose Add to Home Screen / Install app.");}}
+    // Restore the authenticated user after a page reload in the same browser tab.
+    // The session is intentionally cleared by the explicit Logout action.
+    try{
+      const savedSession=JSON.parse(sessionStorage.getItem(SESSION_KEY)||"null");
+      if(savedSession&&savedSession.userId){
+        const savedUser=DEMO_USERS.concat(state.users).find(function(u){return u.id===savedSession.userId&&(u.role==="admin"||u.active);});
+        if(savedUser){
+          currentUser={id:savedUser.id,name:savedUser.name,role:savedUser.role};
+          const allowedPages=navItems().map(function(item){return item.id;});
+          currentPage=allowedPages.includes(savedSession.page)?savedSession.page:(savedUser.role==="admin"?"dashboard":"deliveries");
+          showApp();
+        }else{sessionStorage.removeItem(SESSION_KEY);}
+      }
+    }catch(e){try{sessionStorage.removeItem(SESSION_KEY);}catch(ignore){}}
     if("serviceWorker" in navigator){window.addEventListener("load",function(){navigator.serviceWorker.register("/sw.js").catch(function(){/* Offline support is optional in preview environments. */});});}
     document.addEventListener("keydown",function(e){if(e.key==="Escape")closeModal();});
   </script>
