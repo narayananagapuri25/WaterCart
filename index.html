@@ -102,17 +102,7 @@
   <div id="toast-root"></div>
   <script>
     "use strict";
-    const STORE_KEY = "watercart-demo-v1";
     const SESSION_KEY = "watercart-session-v1";
-    const DEMO_USERS = [{name:"Admin",username:"admin",role:"admin",pin:"2468",id:"admin",active:true}];
-    const initialOrders = [
-      {id:"WC1001",customer:"Ramesh Kumar",phone:"9876543210",items:[{name:"20L Water Can",qty:2}],address:"Brindavan Colony, Boduppal",lat:17.4145,lng:78.5848,status:"Pending",assignee:"",created:"10 min ago",source:"WhatsApp",note:"Please deliver near the main gate."},
-      {id:"WC1002",customer:"Suresh Reddy",phone:"9876543211",items:[{name:"20L Water Can",qty:3}],address:"Mancherial Road, Hyderabad",lat:17.4192,lng:78.5901,status:"Confirmed",assignee:"",created:"18 min ago",source:"WhatsApp",note:"Call when you arrive."},
-      {id:"WC1003",customer:"Lakshmi Devi",phone:"9876543212",items:[{name:"20L Water Can",qty:1},{name:"10L Water Can",qty:1}],address:"Peerzadiguda, Hyderabad",lat:17.4078,lng:78.5995,status:"Assigned",assignee:"Ramesh Kumar",created:"25 min ago",source:"WhatsApp",note:""},
-      {id:"WC1004",customer:"Anil Kumar",phone:"9876543213",items:[{name:"20L Water Can",qty:4}],address:"Uppal, Hyderabad",lat:17.4050,lng:78.5590,status:"Out for Delivery",assignee:"Ramesh Kumar",created:"Today, 9:20 AM",source:"WhatsApp",note:""},
-      {id:"WC1005",customer:"Priya Sharma",phone:"9876543214",items:[{name:"20L Water Can",qty:2}],address:"Nacharam, Hyderabad",lat:17.4303,lng:78.5571,status:"Delivered",assignee:"Ramesh Kumar",created:"Yesterday",source:"WhatsApp",note:""}
-    ];
-    const initialUsers = [{id:"sales-ramesh",name:"Ramesh Kumar",username:"ramesh.kumar",role:"sales",pin:"1357",phone:"9876500001",active:true},{id:"sales-priya",name:"Priya Sharma",username:"priya.sharma",role:"sales",pin:"8642",phone:"9876500002",active:true}];
     let state = loadState();
     let currentUser = null;
     let currentPage = "dashboard";
@@ -120,9 +110,7 @@
     let searchTerm = "";
     let activeOrderId = null;
     let pinLocked = false;
-    function usernameFromName(name){return String(name||"user").trim().toLowerCase().replace(/[^a-z0-9]+/g,".").replace(/^\\.|\\.$/g,"");}
     function loadState(){return {orders:[],users:[],notifications:[],lastOrderNumber:1000,settings:{businessName:"WaterCart",businessPhone:"",businessAddress:"",whatsappNumber:"",deliveryFee:0,freeDeliveryAbove:0,deliveryRadius:5,notifyNewOrder:true,notifyAssigned:true,notifyDeliveryUpdates:true}};}
-    function saveState(){/* WaterCart records are stored in Cloudflare D1, never browser storage. */}
     async function apiRequest(path,method,payload){
       const options={method:method||"GET",credentials:"same-origin",cache:"no-store",headers:{}};
       if(payload!==undefined){options.headers["content-type"]="application/json";options.body=JSON.stringify(payload);}
@@ -130,7 +118,6 @@
       if(!response.ok)throw new Error(result.error||"WaterCart could not save this change.");
       return result;
     }
-    async function refreshAccountState(){await loadAccountState();render();}
     function icon(name,cls){return '<svg class="icon '+(cls||'')+'"><use href="#i-'+name+'"/></svg>';}
     function esc(value){return String(value==null?"":value).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
     function totalItems(order){return order.items.reduce(function(n,x){return n+x.qty;},0);}
