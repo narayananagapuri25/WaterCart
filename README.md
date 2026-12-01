@@ -12,6 +12,39 @@ A responsive, browser-based Progressive Web App for a WhatsApp-driven water deli
 - **Visual system:** WaterCart blue, deep navy, aqua, white surfaces, rounded cards and responsive mobile navigation.
 - **PWA shell:** web manifest, app icon and service worker for installability and cached app-shell access.
 
+## Cloudflare backend foundation
+
+The repository now includes a Cloudflare Pages Functions API in `functions/api/[[path]].js` and the D1 schema in `schema.sql`. The frontend is still the browser-only demo until the D1 binding is configured and the UI is migrated to the API; do not use the current demo PINs for real customer data.
+
+### Cloudflare setup (one-time)
+
+1. In Cloudflare Dashboard → Workers & Pages → D1, create a database named `watercart-production`.
+2. Open the database Console and execute the complete contents of `schema.sql`.
+3. Open the `watercart` Pages project → Settings → Functions → D1 database bindings. Add a binding with variable name `DB` and select `watercart-production`.
+4. In Pages → Settings → Variables and Secrets, add a secret named `BOOTSTRAP_SECRET` with a long random value. Keep it private.
+5. Let the next Pages deployment finish. Check `https://watercart.pages.dev/api/health`; it should report the database as connected.
+6. Create the first administrator once by sending a POST request to `/api/setup` with header `X-Setup-Secret: <your secret>` and JSON body containing `name`, `username`, `pin` (6–12 digits), and optional `phone`. This endpoint permanently disables further setup after the first user is created.
+
+Example setup request (replace values locally; never commit the secret):
+```bash
+curl -X POST https://watercart.pages.dev/api/setup \
+  -H 'content-type: application/json' \
+  -H 'x-setup-secret: YOUR_BOOTSTRAP_SECRET' \
+  -d '{"name":"WaterCart Admin","username":"admin","pin":"CHOOSE_A_6_TO_12_DIGIT_PIN"}'
+```
+
+### API currently available
+
+- `GET /api/health` — database binding check.
+- `POST /api/setup` — one-time first-admin bootstrap.
+- `POST /api/login`, `POST /api/logout`, `GET /api/me` — server-side authentication with a secure HttpOnly session cookie.
+- `GET /api/state` — role-filtered state; salespersons only receive their assigned orders.
+- `POST /api/orders` — admin creates a pending WhatsApp order.
+- `PATCH /api/orders/:id` — admin manages order fields; assigned salesperson can update delivery status only.
+- `PUT /api/settings` — admin-only settings updates.
+
+PINs are stored as PBKDF2-SHA-256 hashes with per-user random salts; session tokens are stored only as SHA-256 hashes. The API does not expose PIN hashes. The app UI has not yet been switched over to these endpoints, and WhatsApp webhook ingestion and offline synchronization remain future integration steps.
+
 ## Run locally
 
 This is a static PWA and does not need a build step.
