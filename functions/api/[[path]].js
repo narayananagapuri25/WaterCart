@@ -64,7 +64,7 @@ function whatsappAddressData(message) {
   const location = message.location || null;
   if (location) {
     const address = [location.name,location.address].filter(Boolean).join(", ") || (location.latitude != null && location.longitude != null ? "Shared map pin" : "");
-    return { address, lat:Number.isFinite(Number(location.latitude))?Number(location.latitude):null, lng:Number.isFinite(Number(location.longitude))?Number(location.longitude):null };
+    return { address, lat:location.latitude != null && Number.isFinite(Number(location.latitude))?Number(location.latitude):null, lng:location.longitude != null && Number.isFinite(Number(location.longitude))?Number(location.longitude):null };
   }
   const interactive = message.interactive || {};
   if (interactive.nfm_reply?.response_json) {
