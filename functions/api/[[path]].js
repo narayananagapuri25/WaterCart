@@ -1,0 +1,161 @@
+const SESSION_TTL_SECONDS = 60 * 60 * 24 * 14;
+const PIN_ITERATIONS = 310000;
+const encoder = new TextEncoder();
+
+function json(data, status = 200, headers = {}) {
+  return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers } });
+}
+function fail(message, status = 400) { return json({ error: message }, status); }
+function bytesToHex(bytes) { return [...new Uint8Array(bytes)].map(x => x.toString(16).padStart(2, "0")).join(""); }
+function randomHex(size = 32) { const b = crypto.getRandomValues(new Uint8Array(size)); return bytesToHex(b); }
+async function sha256(value) { return bytesToHex(await crypto.subtle.digest("SHA-256", encoder.encode(value))); }
+async function pinHash(pin, salt) {
+  const key = await crypto.subtle.importKey("raw", encoder.encode(pin), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt: Uint8Array.from(salt.match(/.{2}/g).map(x => parseInt(x,16))), iterations: PIN_ITERATIONS, hash: "SHA-256" }, key, 256);
+  return bytesToHex(bits);
+}
+function cookieValue(request, name) {
+  const raw = request.headers.get("cookie") || "";
+  const part = raw.split(";").map(x => x.trim()).find(x => x.startsWith(name + "="));
+  return part ? decodeURIComponent(part.slice(name.length + 1)) : "";
+}
+function sessionCookie(token, maxAge = SESSION_TTL_SECONDS) {
+  return `watercart_session=${encodeURIComponent(token)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
+}
+async function bodyJson(request) {
+  try { return await request.json(); } catch { return null; }
+}
+function safeUser(user) {
+  return { id: user.id, username: user.username, name: user.name, phone: user.phone, role: user.role, active: !!user.active };
+}
+async function authenticate(request, env) {
+  const token = cookieValue(request, "watercart_session");
+  if (!token) return null;
+  const tokenHash = await sha256(token);
+  const row = await env.DB.prepare("SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1").bind(tokenHash, Math.floor(Date.now()/1000)).first();
+  return row || null;
+}
+async function requireAdmin(user) { return !!user && user.role === "admin"; }
+function orderFromRow(row) {
+  return { id: row.id, customer: row.customer, phone: row.phone, address: row.address, lat: row.lat, lng: row.lng, items: JSON.parse(row.items_json || "[]"), rawMessage: row.raw_message, note: row.note, source: row.source, status: row.status, assignee: row.assignee_name || "", assigneeId: row.assignee_user_id || "", created: row.created_label || row.created_at };
+}
+async function getState(user, env) {
+  let ordersQuery = "SELECT o.*,u.name AS assignee_name FROM orders o LEFT JOIN users u ON u.id=o.assignee_user_id ORDER BY o.created_at DESC";
+  let ordersStmt = user.role === "admin" ? env.DB.prepare(ordersQuery) : env.DB.prepare(ordersQuery + " WHERE o.assignee_user_id=?").bind(user.id);
+  // Keep WHERE before ORDER BY for the salesperson query.
+  if (user.role !== "admin") ordersStmt = env.DB.prepare("SELECT o.*,u.name AS assignee_name FROM orders o LEFT JOIN users u ON u.id=o.assignee_user_id WHERE o.assignee_user_id=? ORDER BY o.created_at DESC").bind(user.id);
+  const [orderRows, settingRows, notificationRows, userRows] = await Promise.all([
+    ordersStmt.all(),
+    env.DB.prepare("SELECT key,value_json FROM settings").all(),
+    env.DB.prepare("SELECT id,kind,message,order_id,read_at,created_at FROM notifications WHERE user_id IS NULL OR user_id=? ORDER BY created_at DESC LIMIT 100").bind(user.id).all(),
+    user.role === "admin" ? env.DB.prepare("SELECT * FROM users ORDER BY name").all() : Promise.resolve({ results: [user] })
+  ]);
+  const settings = {};
+  for (const row of settingRows.results || []) { try { settings[row.key] = JSON.parse(row.value_json); } catch {} }
+  return { orders: (orderRows.results || []).map(orderFromRow), users: (userRows.results || []).map(safeUser), settings,
+    notifications: (notificationRows.results || []).map(n => ({ id:n.id, text:n.message, kind:n.kind, orderId:n.order_id, readAt:n.read_at, at:n.created_at })) };
+}
+async function handle(request, env) {
+  if (!env.DB) return fail("WaterCart database is not connected yet. Configure the D1 binding named DB.", 503);
+  const url = new URL(request.url), path = url.pathname.replace(/\/$/, "") || "/";
+  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: { "access-control-allow-methods": "GET,POST,PATCH,PUT,DELETE,OPTIONS", "access-control-allow-headers": "content-type,x-setup-secret", "access-control-max-age": "86400" } });
+
+  if (path === "/api/health" && request.method === "GET") {
+    const result = await env.DB.prepare("SELECT 1 AS ok").first();
+    return json({ ok: result?.ok === 1, service: "watercart-api", database: "connected" });
+  }
+
+  if (path === "/api/setup" && request.method === "POST") {
+    if (!env.BOOTSTRAP_SECRET) return fail("Initial setup is disabled. Add the BOOTSTRAP_SECRET Pages secret first.", 503);
+    if (request.headers.get("x-setup-secret") !== env.BOOTSTRAP_SECRET) return fail("Invalid setup secret.", 401);
+    const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM users").first();
+    if (count.n !== 0) return fail("Initial setup has already been completed.", 409);
+    const data = await bodyJson(request);
+    if (!data || !/^[a-z0-9._-]{3,32}$/i.test(String(data.username||"")) || !/^\d{6,12}$/.test(String(data.pin||"")) || !String(data.name||"").trim()) return fail("Provide a name, a valid username and a 6–12 digit admin PIN.");
+    const salt = randomHex(16), hash = await pinHash(String(data.pin), salt);
+    await env.DB.prepare("INSERT INTO users(id,username,name,phone,role,pin_salt,pin_hash,active) VALUES(?,?,?,?,?,?,?,1)")
+      .bind("usr_"+randomHex(12), String(data.username).toLowerCase(), String(data.name).trim(), String(data.phone||"").trim(), "admin", salt, hash).run();
+    return json({ ok: true, message: "Admin account created. Sign in using the new credentials." }, 201);
+  }
+
+  if (path === "/api/login" && request.method === "POST") {
+    const data = await bodyJson(request);
+    if (!data || !String(data.username||"").trim() || !/^\d{6,12}$/.test(String(data.pin||""))) return fail("Enter your username and 6–12 digit PIN.", 400);
+    const user = await env.DB.prepare("SELECT * FROM users WHERE username=? COLLATE NOCASE AND active=1").bind(String(data.username).trim()).first();
+    if (!user || await pinHash(String(data.pin), user.pin_salt) !== user.pin_hash) return fail("Username or PIN is incorrect.", 401);
+    const token = randomHex(32), expires = Math.floor(Date.now()/1000) + SESSION_TTL_SECONDS;
+    await env.DB.prepare("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)").bind(await sha256(token), user.id, expires).run();
+    return json({ user: safeUser(user) }, 200, { "set-cookie": sessionCookie(token) });
+  }
+
+  if (path === "/api/logout" && request.method === "POST") {
+    const token = cookieValue(request, "watercart_session");
+    if (token) await env.DB.prepare("DELETE FROM sessions WHERE token_hash=?").bind(await sha256(token)).run();
+    return json({ ok: true }, 200, { "set-cookie": sessionCookie("", 0) });
+  }
+
+  const user = await authenticate(request, env);
+  if (!user) return fail("Sign in required.", 401);
+  if (path === "/api/me" && request.method === "GET") return json({ user: safeUser(user) });
+  if (path === "/api/state" && request.method === "GET") return json(await getState(user, env));
+
+  if (path === "/api/settings" && request.method === "PUT") {
+    if (!(await requireAdmin(user))) return fail("Administrator access required.", 403);
+    const data = await bodyJson(request);
+    if (!data || typeof data !== "object" || Array.isArray(data)) return fail("Invalid settings payload.");
+    const allowed = ["businessName","businessPhone","businessAddress","whatsappNumber","deliveryFee","freeDeliveryAbove","deliveryRadius","notifyNewOrder","notifyAssigned","notifyDeliveryUpdates"];
+    const statements = allowed.filter(k => Object.hasOwn(data,k)).map(k => env.DB.prepare("INSERT INTO settings(key,value_json,updated_at) VALUES(?,?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_at=CURRENT_TIMESTAMP").bind(k, JSON.stringify(data[k])));
+    if (statements.length) await env.DB.batch(statements);
+    return json({ ok:true });
+  }
+
+  const orderMatch = path.match(/^\/api\/orders\/([A-Za-z0-9_-]+)$/);
+  if (path === "/api/orders" && request.method === "POST") {
+    if (!(await requireAdmin(user))) return fail("Administrator access required.", 403);
+    const d = await bodyJson(request);
+    if (!d || !String(d.customer||"").trim() || !String(d.phone||"").trim() || !String(d.rawMessage||"").trim()) return fail("Customer, WhatsApp number and original message are required.");
+    const last = await env.DB.prepare("SELECT id FROM orders WHERE id LIKE 'WC%' ORDER BY CAST(SUBSTR(id,3) AS INTEGER) DESC LIMIT 1").first();
+    const next = Math.max(1000, Number(String(last?.id||"WC1000").slice(2)) || 1000) + 1;
+    const id = "WC"+next;
+    await env.DB.prepare("INSERT INTO orders(id,customer,phone,address,items_json,raw_message,note,source,status,created_label) VALUES(?,?,?,?,?,?,?,?,?,?)")
+      .bind(id,String(d.customer).trim(),String(d.phone).trim(),String(d.address||""),JSON.stringify(Array.isArray(d.items)?d.items:[]),String(d.rawMessage).trim(),String(d.note||""),"WhatsApp","Pending",new Date().toISOString()).run();
+    await env.DB.prepare("INSERT INTO notifications(id,user_id,order_id,kind,message) VALUES(?,NULL,?,'new_order',?)").bind("ntf_"+randomHex(10),id,"New WhatsApp order captured for "+String(d.customer).trim()).run();
+    return json({ id }, 201);
+  }
+  if (orderMatch && request.method === "PATCH") {
+    const id = orderMatch[1], d = await bodyJson(request);
+    const order = await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(id).first();
+    if (!order) return fail("Order not found.",404);
+    if (user.role === "sales" && order.assignee_user_id !== user.id) return fail("This order is not assigned to your account.",403);
+    const updates = [];
+    const add = (column,value) => updates.push(env.DB.prepare("UPDATE orders SET "+column+"=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(value,id));
+    if (user.role === "admin") {
+      if (["Pending","Confirmed","Assigned","Out for Delivery","Delivered","Delivery Failed"].includes(d.status)) add("status",d.status);
+      if (Object.hasOwn(d,"assigneeUserId")) add("assignee_user_id",d.assigneeUserId || null);
+      for (const [key,col] of [["customer","customer"],["phone","phone"],["address","address"],["note","note"],["rawMessage","raw_message"]]) if (typeof d[key]==="string") add(col,d[key].slice(0,2000));
+    } else {
+      if (!["Out for Delivery","Delivered","Delivery Failed"].includes(d.status)) return fail("Salespersons can only update delivery status.",403);
+      add("status",d.status);
+      if (typeof d.note==="string") add("note",d.note.slice(0,2000));
+    }
+    if (updates.length) await env.DB.batch(updates);
+    return json({ ok:true });
+  }
+
+  if (path === "/api/users" && request.method === "POST") {
+    if (!(await requireAdmin(user))) return fail("Administrator access required.",403);
+    const d = await bodyJson(request);
+    if (!d || !String(d.name||"").trim() || !/^[a-z0-9._-]{3,24}$/i.test(String(d.username||"")) || !/^\d{6,12}$/.test(String(d.pin||""))) return fail("Provide a name, username and 6–12 digit PIN.");
+    const salt=randomHex(16), hash=await pinHash(String(d.pin),salt), id="usr_"+randomHex(12);
+    try {
+      await env.DB.prepare("INSERT INTO users(id,username,name,phone,role,pin_salt,pin_hash,active) VALUES(?,?,?,?,?,?,?,1)").bind(id,String(d.username).toLowerCase(),String(d.name).trim(),String(d.phone||""),"sales",salt,hash).run();
+    } catch { return fail("Username is already in use.",409); }
+    return json({ id },201);
+  }
+  return fail("Not found.",404);
+}
+
+export async function onRequest(context) {
+  try { return await handle(context.request, context.env); }
+  catch (error) { return json({ error: "Internal server error." }, 500); }
+}
