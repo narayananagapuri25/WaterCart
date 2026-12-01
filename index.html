@@ -183,7 +183,7 @@
       app.querySelectorAll("[data-delete-user]").forEach(function(btn){btn.addEventListener("click",function(e){e.stopPropagation();deleteSalesperson(btn.getAttribute("data-delete-user"));});});
       app.querySelectorAll("[data-notification-id]").forEach(function(item){item.addEventListener("click",function(){openNotification(item.getAttribute("data-notification-id"),item.getAttribute("data-notification-order"));});});
       const readAllButton=app.querySelector("[data-notifications-read-all]");if(readAllButton)readAllButton.addEventListener("click",markAllNotificationsRead);
-      const enableAlertsButton=app.querySelector("[data-enable-notifications]");if(enableAlertsButton)enableAlertsButton.addEventListener("click",enableMobileNotifications);
+      const enableAlertsButton=app.querySelector("[data-enable-notifications]");if(enableAlertsButton)enableAlertsButton.addEventListener("click",enableMobileNotifications);if(enableAlertsButton)refreshPushButtonStatus(enableAlertsButton);
       app.querySelectorAll("[data-assign]").forEach(function(select){select.addEventListener("change",function(){assignOrder(select.getAttribute("data-assign"),select.value).catch(function(error){toast(error.message);});});});
       app.querySelectorAll("[data-status]").forEach(function(btn){btn.addEventListener("click",function(){updateOrderStatus(btn.getAttribute("data-status"),btn.getAttribute("data-next"));});});
       app.querySelectorAll("[data-search]").forEach(function(input){input.addEventListener("input",function(){searchTerm=input.value.toLowerCase();const old=input.selectionStart;render();const next=document.querySelector("[data-search]");if(next){next.focus();next.setSelectionRange(old,old);}});});
@@ -403,6 +403,30 @@
         return btoa(binary).replace(/=/g,"").replace(/\+/g,"-").replace(/\//g,"_")===expected;
       }catch(error){return false;}
     }
+    async function refreshPushButtonStatus(button){
+      if(!button)return;
+      button.textContent="Checking alerts…";
+      button.disabled=true;
+      try{
+        if(!("Notification" in window)||!("serviceWorker" in navigator)||!("PushManager" in window)){
+          button.textContent="Enable alerts";button.disabled=false;return;
+        }
+        if(Notification.permission!=="granted"){
+          button.textContent="Enable alerts";button.disabled=false;return;
+        }
+        const registration=await navigator.serviceWorker.ready;
+        const subscription=await registration.pushManager.getSubscription();
+        if(!subscription){
+          button.textContent="Enable alerts";button.disabled=false;return;
+        }
+        await apiRequest("/api/push/subscribe","POST",{subscription:subscription.toJSON()});
+        button.textContent="Alerts enabled ✓";
+        button.disabled=false;
+      }catch(error){
+        console.warn("WaterCart push subscription status check failed:",error);
+        button.textContent="Enable alerts";button.disabled=false;
+      }
+    }
     async function enableMobileNotifications(){
       if(!("Notification" in window)||!("serviceWorker" in navigator)||!("PushManager" in window)){toast("This browser does not support background push. Use Chrome and install WaterCart to your home screen.");return;}
       try{
@@ -431,8 +455,10 @@
       try{const registration=await navigator.serviceWorker.ready;await registration.showNotification(title,options);}
       catch(error){try{new Notification(title,options);}catch(ignore){}}
     }
+    let notificationPollInFlight=false;
     async function pollWaterCartNotifications(){
-      if(!currentUser||document.hidden)return;
+      if(!currentUser||document.hidden||notificationPollInFlight)return;
+      notificationPollInFlight=true;
       const beforeIds=new Set((state.notifications||[]).map(function(n){return n.id;}));
       try{
         await loadAccountState();
@@ -443,6 +469,7 @@
           toast(fresh.length===1?"New WaterCart notification.":fresh.length+" new WaterCart notifications.",true);
         }
       }catch(error){console.warn("WaterCart notification refresh failed:",error);}
+      finally{notificationPollInFlight=false;}
     }
     function startNotificationPolling(){
       if(notificationPollTimer)return;
