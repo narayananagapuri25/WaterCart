@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>WaterCart · Initial Admin Setup</title>
+<style>
+:root{color-scheme:light;--navy:#102a43;--blue:#1769aa;--aqua:#20b8c5;--muted:#62788a;--line:#dce7ef}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;padding:24px;background:linear-gradient(145deg,#eaf6fb,#f7fbfd 55%,#e8f7f7);font:16px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;color:var(--navy);display:grid;place-items:center}
+main{width:min(100%,460px);background:#fff;border:1px solid var(--line);border-radius:22px;padding:28px;box-shadow:0 18px 55px #12334d16}
+.brand{display:flex;align-items:center;gap:12px;margin-bottom:24px}.mark{width:44px;height:44px;border-radius:14px;background:linear-gradient(145deg,var(--blue),var(--aqua));display:grid;place-items:center;color:#fff;font-size:23px;font-weight:800}.brand strong{display:block;font-size:19px}.brand small{color:var(--muted)}
+h1{font-size:24px;line-height:1.2;margin:0 0 8px}p{color:var(--muted);margin:0 0 22px;font-size:14px}
+label{display:block;font-weight:650;font-size:13px;margin:15px 0 6px}input{width:100%;padding:13px 14px;border:1px solid #cbd9e4;border-radius:11px;font:inherit;outline:none;background:#fff}input:focus{border-color:var(--blue);box-shadow:0 0 0 3px #1769aa18}
+button{width:100%;margin-top:22px;padding:14px;border:0;border-radius:12px;background:linear-gradient(100deg,var(--blue),var(--aqua));color:white;font:700 15px system-ui;cursor:pointer}button:disabled{opacity:.6;cursor:wait}
+.note{font-size:12px;color:var(--muted);margin-top:16px}.status{display:none;padding:12px 14px;border-radius:10px;margin-top:16px;font-size:14px}.status.error{display:block;background:#fff0f0;color:#a32323}.status.success{display:block;background:#eaf8f1;color:#14633e}.hidden{display:none}
+</style>
+</head>
+<body>
+<main>
+  <div class="brand"><div class="mark">W</div><div><strong>WaterCart</strong><small>Pure Water. Delivered.</small></div></div>
+  <section id="setup">
+    <h1>Create the first Admin</h1>
+    <p>This one-time setup creates the owner account for this WaterCart installation. The setup secret and PIN are sent securely to the API and are not saved in this browser.</p>
+    <form id="form" autocomplete="off">
+      <label for="secret">Cloudflare setup secret</label>
+      <input id="secret" type="password" required autocomplete="new-password" spellcheck="false">
+      <label for="name">Admin full name</label>
+      <input id="name" type="text" required maxlength="100" autocomplete="name">
+      <label for="username">Username</label>
+      <input id="username" type="text" required minlength="3" maxlength="32" pattern="[A-Za-z0-9._-]{3,32}" autocomplete="username">
+      <label for="pin">Admin PIN (6–12 digits)</label>
+      <input id="pin" type="password" required minlength="6" maxlength="12" pattern="[0-9]{6,12}" inputmode="numeric" autocomplete="new-password">
+      <label for="phone">Phone number (optional)</label>
+      <input id="phone" type="tel" maxlength="30" autocomplete="tel">
+      <button id="submit" type="submit">Create Admin account</button>
+    </form>
+    <div id="status" class="status" role="status" aria-live="polite"></div>
+    <div class="note">Only the first account can be created here. Once an Admin exists, the API permanently rejects further initial setup attempts.</div>
+  </section>
+  <section id="done" class="hidden">
+    <h1>Admin account created</h1>
+    <p>Your WaterCart owner account is ready. You can now sign in with the username and PIN you just created.</p>
+    <button type="button" onclick="location.href='/'">Go to WaterCart login</button>
+  </section>
+</main>
+<script>
+const form=document.getElementById('form'),button=document.getElementById('submit'),statusBox=document.getElementById('status');
+form.addEventListener('submit',async event=>{
+  event.preventDefault();
+  if(!form.reportValidity())return;
+  button.disabled=true;button.textContent='Creating account…';statusBox.className='status';statusBox.textContent='';
+  const secret=document.getElementById('secret').value;
+  const payload={name:document.getElementById('name').value.trim(),username:document.getElementById('username').value.trim(),pin:document.getElementById('pin').value,phone:document.getElementById('phone').value.trim()};
+  try{
+    const response=await fetch('/api/setup',{method:'POST',headers:{'content-type':'application/json','x-setup-secret':secret},body:JSON.stringify(payload),credentials:'same-origin',cache:'no-store'});
+    const result=await response.json().catch(()=>({}));
+    if(!response.ok)throw new Error(result.error||'Setup failed. Please check the details and try again.');
+    document.getElementById('secret').value='';document.getElementById('pin').value='';
+    document.getElementById('setup').classList.add('hidden');document.getElementById('done').classList.remove('hidden');
+  }catch(error){
+    statusBox.textContent=error.message||'Could not reach WaterCart. Please try again.';statusBox.className='status error';
+    document.getElementById('secret').value='';document.getElementById('pin').value='';
+  }finally{button.disabled=false;button.textContent='Create Admin account';}
+});
+</script>
+</body>
+</html>
