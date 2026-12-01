@@ -11,7 +11,7 @@ WaterCart is a WhatsApp-first order intake and delivery management PWA for a wat
 - Admin reviews and edits customer name, WhatsApp number, delivery address and original message; confirms orders; assigns or reassigns salespeople; and manages the full order status.
 - Salespeople see only their assigned deliveries and can update delivery status and delivery notes.
 - Order activity records creation, status changes, assignment changes and edits.
-- In-app notifications cover new orders, assignments and delivery-status updates. The app refreshes notification state while open; OS-level push notifications are not implemented yet.
+- In-app notifications cover new orders, assignments and delivery-status updates. Web Push sends OS-level alerts to subscribed devices even when WaterCart is closed; each Admin/Salesperson enables push separately on each device.
 - Admin settings include business details and notification preferences.
 
 ## Stack and deployment
@@ -63,6 +63,7 @@ Inbound messages create Pending orders using the WhatsApp contact profile name (
 - `POST /api/setup` — one-time Admin bootstrap.
 - `POST /api/login`, `POST /api/logout`, `GET /api/me` — server-side session authentication.
 - `GET /api/state` — role-filtered orders, users, settings and notifications.
+- `GET /api/push/public-key`, `POST /api/push/subscribe`, `POST /api/push/unsubscribe` — per-device Web Push subscriptions.
 - `POST /api/orders` — Admin manual WhatsApp order capture.
 - `GET /api/orders/:id/history` — order activity timeline.
 - `PATCH /api/orders/:id` — Admin order management or assigned-salesperson delivery updates.
@@ -77,7 +78,7 @@ PINs are stored as PBKDF2-SHA-256 hashes with per-user random salts. Session tok
 - Test a real inbound message and confirm one Pending order appears, then test duplicate webhook delivery.
 - Test Admin-to-salesperson assignment and the complete delivery lifecycle on real devices.
 - Add media download/location parsing if the business workflow needs it.
-- Add Web Push only if native device notifications are required.
+- Configure encrypted Pages secrets VAPID_PRIVATE_KEY and VAPID_PUBLIC_KEY plus the VAPID_SUBJECT variable to activate background push delivery.
 
 ## Local preview
 
@@ -88,3 +89,15 @@ python3 -m http.server 8080
 ```
 
 Open http://localhost:8080. Authenticated API features require the deployed Cloudflare Pages environment and D1 binding.
+
+
+## Background Web Push setup
+
+WaterCart uses standards-based Web Push with VAPID. Add these values to Cloudflare Pages → Settings → Variables and Secrets (Production):
+- Encrypted secret VAPID_PRIVATE_KEY — generated PKCS#8 P-256 private key in base64url form.
+- Variable VAPID_PUBLIC_KEY — matching uncompressed P-256 public key in base64url form.
+- Variable VAPID_SUBJECT — a contact URI such as mailto:admin@watercart.pages.dev.
+
+Each Admin and salesperson must sign in on each phone, open Notifications, tap Enable alerts, and allow notifications. A device subscription is saved against that account in D1. New order, assignment and delivery notifications are sent by the API directly to the browser push service, which wakes the service worker when the app is closed. Push messages intentionally contain no customer data; the service worker displays a generic WaterCart alert. Tap it to open the app and view the order after signing in if needed.
+
+Android Chrome supports Web Push. On iPhone/iPad, install the PWA to the Home Screen and enable notifications for the installed app. Browser/device power-saving settings may still delay delivery.
