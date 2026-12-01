@@ -79,3 +79,15 @@ self.addEventListener("notificationclick", event => {
     await self.clients.openWindow("/");
   })());
 });
+
+self.addEventListener("push", event => {
+  const options = {
+    body: "A new order or delivery update needs your attention. Tap to open WaterCart.",
+    icon: "/assets/watercart-icon.svg",
+    badge: "/assets/watercart-icon.svg",
+    tag: "watercart-background-update",
+    renotify: true,
+    data: { orderId: "" }
+  };
+  event.waitUntil(self.registration.showNotification("WaterCart · New update", options));
+});
