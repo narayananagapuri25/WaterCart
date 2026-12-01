@@ -111,7 +111,19 @@ function base64UrlDecode(value) {
 let vapidSigningKeyPromise=null;
 async function createVapidToken(audience,env) {
   if(!env.VAPID_PRIVATE_KEY||!env.VAPID_PUBLIC_KEY) throw new Error("Web Push VAPID keys are not configured.");
-  if(!vapidSigningKeyPromise) vapidSigningKeyPromise=crypto.subtle.importKey("pkcs8",base64UrlDecode(env.VAPID_PRIVATE_KEY),{name:"ECDSA",namedCurve:"P-256"},false,["sign"]);
+  if(!vapidSigningKeyPromise) {
+    let privateBytes=base64UrlDecode(env.VAPID_PRIVATE_KEY);
+    // Accept the initial WaterCart key format as well as standard PKCS#8.
+    if(privateBytes.length===102 && privateBytes[32]===0xa1 && privateBytes[33]===0x44 && privateBytes[34]===0x03 && privateBytes[35]===0x42 && privateBytes[36]===0x00 && privateBytes[37]===0x04) {
+      const embeddedPublic=base64UrlEncode(privateBytes.slice(37));
+      if(embeddedPublic!==env.VAPID_PUBLIC_KEY) throw new Error("VAPID public and private keys do not match.");
+      const prefix=Uint8Array.from("3041020100301306072a8648ce3d020106082a8648ce3d030107042730250201010420".match(/../g),x=>parseInt(x,16));
+      const pkcs8=new Uint8Array(prefix.length+32);
+      pkcs8.set(prefix); pkcs8.set(privateBytes.slice(0,32),prefix.length);
+      privateBytes=pkcs8;
+    }
+    vapidSigningKeyPromise=crypto.subtle.importKey("pkcs8",privateBytes,{name:"ECDSA",namedCurve:"P-256"},false,["sign"]);
+  }
   const key=await vapidSigningKeyPromise, now=Math.floor(Date.now()/1000);
   const header=base64UrlEncode(JSON.stringify({typ:"JWT",alg:"ES256"}));
   const payload=base64UrlEncode(JSON.stringify({aud:audience,exp:now+43200,sub:env.VAPID_SUBJECT||"mailto:admin@watercart.pages.dev"}));
