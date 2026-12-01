@@ -98,60 +98,125 @@ async function ensurePushTable(env) {
   await env.DB.prepare("CREATE TABLE IF NOT EXISTS push_subscriptions (endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, p256dh TEXT NOT NULL DEFAULT '', auth TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
   await env.DB.prepare("CREATE INDEX IF NOT EXISTS push_subscriptions_user_idx ON push_subscriptions(user_id)").run();
 }
+async function ensureVapidKeyTable(env) {
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS push_vapid_keys (id INTEGER PRIMARY KEY CHECK(id=1), public_key TEXT NOT NULL, private_key_ciphertext TEXT NOT NULL, private_key_iv TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
+}
 function base64UrlEncode(value) {
   const bytes=typeof value==="string"?encoder.encode(value):new Uint8Array(value);
   let binary=""; for(let i=0;i<bytes.length;i+=0x8000) binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000));
-  return btoa(binary).replace(/=/g,"").replace(/\+/g,"-").replace(/\//g,"_");
+  return btoa(binary).replace(/=/g,"").replace(/\\+/g,"-").replace(/\\//g,"_");
 }
 function base64UrlDecode(value) {
   const normalized=String(value).replace(/-/g,"+").replace(/_/g,"/");
   const binary=atob(normalized+"=".repeat((4-normalized.length%4)%4));
   return Uint8Array.from(binary,c=>c.charCodeAt(0));
 }
-let vapidSigningKeyPromise=null;
-async function createVapidToken(audience,env) {
-  if(!env.VAPID_PRIVATE_KEY||!env.VAPID_PUBLIC_KEY) throw new Error("Web Push VAPID keys are not configured.");
-  if(!vapidSigningKeyPromise) {
-    let privateBytes=base64UrlDecode(env.VAPID_PRIVATE_KEY);
-    // Accept the initial WaterCart key format as well as standard PKCS#8.
-    if(privateBytes.length===102 && privateBytes[32]===0xa1 && privateBytes[33]===0x44 && privateBytes[34]===0x03 && privateBytes[35]===0x42 && privateBytes[36]===0x00 && privateBytes[37]===0x04) {
-      const embeddedPublic=base64UrlEncode(privateBytes.slice(37));
-      if(embeddedPublic!==env.VAPID_PUBLIC_KEY) throw new Error("VAPID public and private keys do not match.");
-      const prefix=Uint8Array.from("3041020100301306072a8648ce3d020106082a8648ce3d030107042730250201010420".match(/../g),x=>parseInt(x,16));
-      const pkcs8=new Uint8Array(prefix.length+32);
-      pkcs8.set(prefix); pkcs8.set(privateBytes.slice(0,32),prefix.length);
-      privateBytes=pkcs8;
-    }
-    vapidSigningKeyPromise=crypto.subtle.importKey("pkcs8",privateBytes,{name:"ECDSA",namedCurve:"P-256"},false,["sign"]);
+function concatBytes(...parts) {
+  const arrays=parts.map(part=>new Uint8Array(part));
+  const output=new Uint8Array(arrays.reduce((total,part)=>total+part.length,0));
+  let offset=0; for(const part of arrays){output.set(part,offset);offset+=part.length;}
+  return output;
+}
+async function vapidStorageKey(env) {
+  if(!env.BOOTSTRAP_SECRET) throw new Error("BOOTSTRAP_SECRET is required to protect WaterCart's notification signing key.");
+  const material=await crypto.subtle.importKey("raw",encoder.encode(String(env.BOOTSTRAP_SECRET)),"HKDF",false,["deriveKey"]);
+  return crypto.subtle.deriveKey(
+    {name:"HKDF",hash:"SHA-256",salt:encoder.encode("WaterCart VAPID storage salt v1"),info:encoder.encode("WaterCart VAPID private key encryption v1")},
+    material,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]
+  );
+}
+async function getVapidKeyPair(env) {
+  await ensureVapidKeyTable(env);
+  let row=await env.DB.prepare("SELECT public_key,private_key_ciphertext,private_key_iv FROM push_vapid_keys WHERE id=1").first();
+  if(!row) {
+    const generated=await crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]);
+    const privateBytes=new Uint8Array(await crypto.subtle.exportKey("pkcs8",generated.privateKey));
+    const publicBytes=new Uint8Array(await crypto.subtle.exportKey("raw",generated.publicKey));
+    const iv=crypto.getRandomValues(new Uint8Array(12));
+    const wrappingKey=await vapidStorageKey(env);
+    const encrypted=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv},wrappingKey,privateBytes));
+    await env.DB.prepare("INSERT OR IGNORE INTO push_vapid_keys(id,public_key,private_key_ciphertext,private_key_iv) VALUES(1,?,?,?)")
+      .bind(base64UrlEncode(publicBytes),base64UrlEncode(encrypted),base64UrlEncode(iv)).run();
+    row=await env.DB.prepare("SELECT public_key,private_key_ciphertext,private_key_iv FROM push_vapid_keys WHERE id=1").first();
   }
-  const key=await vapidSigningKeyPromise, now=Math.floor(Date.now()/1000);
+  if(!row) throw new Error("WaterCart could not initialize its notification signing key.");
+  const wrappingKey=await vapidStorageKey(env);
+  const privateBytes=await crypto.subtle.decrypt(
+    {name:"AES-GCM",iv:base64UrlDecode(row.private_key_iv)},
+    wrappingKey,base64UrlDecode(row.private_key_ciphertext)
+  );
+  const privateKey=await crypto.subtle.importKey("pkcs8",privateBytes,{name:"ECDSA",namedCurve:"P-256"},false,["sign"]);
+  return {publicKey:row.public_key,privateKey};
+}
+async function createVapidToken(audience,env,privateKey) {
+  const now=Math.floor(Date.now()/1000);
   const header=base64UrlEncode(JSON.stringify({typ:"JWT",alg:"ES256"}));
   const payload=base64UrlEncode(JSON.stringify({aud:audience,exp:now+43200,sub:env.VAPID_SUBJECT||"mailto:admin@watercart.pages.dev"}));
   const unsigned=header+"."+payload;
-  const signature=await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},key,encoder.encode(unsigned));
+  const signature=await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},privateKey,encoder.encode(unsigned));
   return unsigned+"."+base64UrlEncode(signature);
 }
-async function sendPushToUser(env,userId) {
+async function encryptWebPush(subscription,serverPublicKey,payload) {
+  const userPublicBytes=base64UrlDecode(subscription.p256dh);
+  const authSecret=base64UrlDecode(subscription.auth);
+  if(userPublicBytes.length!==65||userPublicBytes[0]!==4||authSecret.length<16) throw new Error("Stored browser push subscription has invalid encryption keys.");
+  const userPublicKey=await crypto.subtle.importKey("raw",userPublicBytes,{name:"ECDH",namedCurve:"P-256"},false,[]);
+  const ephemeral=await crypto.subtle.generateKey({name:"ECDH",namedCurve:"P-256"},true,["deriveBits"]);
+  const serverPublicBytes=new Uint8Array(await crypto.subtle.exportKey("raw",ephemeral.publicKey));
+  const sharedSecret=await crypto.subtle.deriveBits({name:"ECDH",public:userPublicKey},ephemeral.privateKey,256);
+
+  const authMaterial=await crypto.subtle.importKey("raw",sharedSecret,"HKDF",false,["deriveBits"]);
+  const info=concatBytes(encoder.encode("WebPush: info\\0"),userPublicBytes,serverPublicBytes);
+  const ikm=await crypto.subtle.deriveBits({name:"HKDF",hash:"SHA-256",salt:authSecret,info},authMaterial,256);
+  const salt=crypto.getRandomValues(new Uint8Array(16));
+  const ikmKey=await crypto.subtle.importKey("raw",ikm,"HKDF",false,["deriveBits"]);
+  const contentKey=await crypto.subtle.deriveBits(
+    {name:"HKDF",hash:"SHA-256",salt,info:encoder.encode("Content-Encoding: aes128gcm\\0")},
+    ikmKey,128
+  );
+  const nonce=await crypto.subtle.deriveBits(
+    {name:"HKDF",hash:"SHA-256",salt,info:encoder.encode("Content-Encoding: nonce\\0")},
+    ikmKey,96
+  );
+  const aesKey=await crypto.subtle.importKey("raw",contentKey,{name:"AES-GCM"},false,["encrypt"]);
+  const plaintext=concatBytes(encoder.encode(JSON.stringify(payload)),Uint8Array.of(2));
+  const ciphertext=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv:nonce,tagLength:128},aesKey,plaintext));
+  const header=new Uint8Array(21+serverPublicBytes.length);
+  header.set(salt,0);
+  new DataView(header.buffer).setUint32(16,4096,false);
+  header[20]=serverPublicBytes.length;
+  header.set(serverPublicBytes,21);
+  return concatBytes(header,ciphertext);
+}
+async function sendPushToUser(env,userId,payload) {
   try {
-    if(!env.VAPID_PRIVATE_KEY||!env.VAPID_PUBLIC_KEY) return;
     await ensurePushTable(env);
-    const rows=await env.DB.prepare("SELECT endpoint FROM push_subscriptions WHERE user_id=?").bind(userId).all();
+    const [keys,rows]=await Promise.all([
+      getVapidKeyPair(env),
+      env.DB.prepare("SELECT endpoint,p256dh,auth FROM push_subscriptions WHERE user_id=?").bind(userId).all()
+    ]);
     await Promise.all((rows.results||[]).map(async row=>{
       try {
-        const endpoint=new URL(row.endpoint), token=await createVapidToken(endpoint.origin,env);
-        const response=await fetch(row.endpoint,{method:"POST",headers:{"TTL":"60","Urgency":"high","Authorization":"vapid t="+token+", k="+env.VAPID_PUBLIC_KEY}});
+        const endpoint=new URL(row.endpoint);
+        const token=await createVapidToken(endpoint.origin,env,keys.privateKey);
+        const body=await encryptWebPush(row,keys.publicKey,{...payload,tag:"watercart-"+String(payload.orderId||"update")});
+        const response=await fetch(row.endpoint,{method:"POST",headers:{
+          "TTL":"60","Urgency":"high","Authorization":"vapid t="+token+", k="+keys.publicKey,
+          "Content-Encoding":"aes128gcm","Content-Type":"application/octet-stream"
+        },body});
         if(response.status===404||response.status===410) await env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint=?").bind(row.endpoint).run();
         else if(!response.ok) console.warn("WaterCart push delivery returned",response.status);
       } catch(error) { console.warn("WaterCart push delivery failed:",error?.message||String(error)); }
     }));
   } catch(error) { console.warn("WaterCart push notification error:",error?.message||String(error)); }
 }
-
 async function notifyUsers(env, userIds, orderId, kind, message) {
   const ids = [...new Set((userIds || []).filter(Boolean))];
   if (!ids.length) return;
   await env.DB.batch(ids.map(userId => env.DB.prepare("INSERT INTO notifications(id,user_id,order_id,kind,message) VALUES(?,?,?,?,?)").bind("ntf_" + randomHex(10), userId, orderId || null, kind, message)));
-  await Promise.all(ids.map(userId => sendPushToUser(env, userId)));
+  const title=kind==="new_order"?"WaterCart · New order":kind==="assigned"?"WaterCart · Delivery assigned":"WaterCart · Delivery update";
+  const payload={title,body:String(message||"You have a new WaterCart update.").slice(0,240),orderId:orderId||"",url:"/"};
+  await Promise.all(ids.map(userId => sendPushToUser(env,userId,payload)));
 }
 async function usersByRole(env, role) {
   const rows = await env.DB.prepare("SELECT id FROM users WHERE role=? AND active=1").bind(role).all();
@@ -269,8 +334,13 @@ async function handle(request, env) {
   if (path === "/api/state" && request.method === "GET") return json(await getState(user, env));
 
   if (path === "/api/push/public-key" && request.method === "GET") {
-    if (!env.VAPID_PUBLIC_KEY) return fail("Web Push is not configured yet. Add the VAPID public key in Cloudflare Pages settings.",503);
-    return json({publicKey:env.VAPID_PUBLIC_KEY});
+    try {
+      const keys=await getVapidKeyPair(env);
+      return json({publicKey:keys.publicKey});
+    } catch(error) {
+      console.warn("WaterCart push key initialization failed:",error?.message||String(error));
+      return fail("WaterCart could not initialize background notifications. Confirm BOOTSTRAP_SECRET is configured in Cloudflare Pages Production.",503);
+    }
   }
   if (path === "/api/push/subscribe" && request.method === "POST") {
     const data=await bodyJson(request), sub=data?.subscription;
