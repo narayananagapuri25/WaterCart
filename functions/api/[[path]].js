@@ -458,11 +458,11 @@ async function handle(request, env) {
     if (nextAssignee && nextAssignee !== order.assignee_user_id && await notificationEnabled(env,"notifyAssigned")) {
       await notifyUsers(env,[nextAssignee],id,"assigned","Order "+id+" has been assigned to you for delivery.");
     }
-    if (nextStatus !== order.status && await notificationEnabled(env,"notifyDeliveryUpdates")) {
+    if (nextStatus !== order.status && (user.role === "sales" || await notificationEnabled(env,"notifyDeliveryUpdates"))) {
       const message = "Order "+id+" ("+order.customer+") status changed: "+nextStatus+".";
       const admins = await usersByRole(env,"admin");
       const recipients = user.role==="sales" ? admins : [nextAssignee].filter(Boolean);
-      await notifyUsers(env,recipients,id,"status_update",message);
+      if (recipients.length) await notifyUsers(env,recipients,id,"status_update",message);
     }
     return json({ ok:true });
   }
