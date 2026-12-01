@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = "watercart-shell-v7";
+const CACHE_NAME = "watercart-shell-v8";
 const APP_SHELL = [
   "/",
   "/index.html",
@@ -81,13 +81,20 @@ self.addEventListener("notificationclick", event => {
 });
 
 self.addEventListener("push", event => {
+  let payload = {};
+  try {
+    if (event.data) payload = event.data.json();
+  } catch (error) {
+    payload = { body: event.data ? event.data.text() : "" };
+  }
+  const orderId = payload.orderId || "";
   const options = {
-    body: "A new order or delivery update needs your attention. Tap to open WaterCart.",
-    icon: "/assets/watercart-icon.svg",
-    badge: "/assets/watercart-icon.svg",
-    tag: "watercart-background-update",
+    body: payload.body || "A new order or delivery update needs your attention. Tap to open WaterCart.",
+    icon: payload.icon || "/assets/watercart-icon.svg",
+    badge: payload.badge || "/assets/watercart-icon.svg",
+    tag: payload.tag || "watercart-background-update",
     renotify: true,
-    data: { orderId: "" }
+    data: { orderId, url: payload.url || "/" }
   };
-  event.waitUntil(self.registration.showNotification("WaterCart · New update", options));
+  event.waitUntil(self.registration.showNotification(payload.title || "WaterCart · New update", options));
 });
