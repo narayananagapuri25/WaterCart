@@ -249,7 +249,7 @@ async function getState(user, env) {
   const [orderRows, settingRows, notificationRows, userRows] = await Promise.all([
     ordersStmt.all(),
     env.DB.prepare("SELECT key,value_json FROM settings").all(),
-    env.DB.prepare("SELECT id,kind,message,order_id,read_at,created_at FROM notifications WHERE kind!='order_event' AND (user_id IS NULL OR user_id=?) ORDER BY created_at DESC LIMIT 100").bind(user.id).all(),
+    env.DB.prepare("SELECT id,kind,message,order_id,read_at,created_at FROM notifications WHERE kind!='order_event' AND (user_id IS NULL OR user_id=?) ORDER BY created_at DESC LIMIT 5").bind(user.id).all(),
     user.role === "admin" ? env.DB.prepare("SELECT * FROM users ORDER BY name").all() : Promise.resolve({ results: [user] })
   ]);
   const settings = {};
@@ -377,7 +377,7 @@ async function handle(request, env) {
   }
 
   if (path === "/api/notifications/read-all" && request.method === "POST") {
-    await env.DB.prepare("UPDATE notifications SET read_at=CURRENT_TIMESTAMP WHERE (user_id=? OR user_id IS NULL) AND read_at IS NULL").bind(user.id).run();
+    await env.DB.prepare("DELETE FROM notifications WHERE user_id=? OR user_id IS NULL").bind(user.id).run();
     return json({ ok:true });
   }
   const notificationMatch = path.match(/^\/api\/notifications\/([A-Za-z0-9_-]+)\/read$/);
