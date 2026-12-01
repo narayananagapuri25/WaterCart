@@ -50,6 +50,26 @@ async function requireAdmin(user) { return !!user && user.role === "admin"; }
 function orderFromRow(row) {
   return { id: row.id, customer: row.customer, phone: row.phone, address: row.address, lat: row.lat, lng: row.lng, items: JSON.parse(row.items_json || "[]"), rawMessage: row.raw_message, note: row.note, source: row.source, status: row.status, assignee: row.assignee_name || "", assigneeId: row.assignee_user_id || "", created: row.created_label || row.created_at, createdAt: row.created_at, updatedAt: row.updated_at };
 }
+async function verifyWhatsAppSignature(rawBytes, signatureHeader, appSecret) {
+  if (!signatureHeader || !signatureHeader.startsWith("sha256=") || !appSecret) return false;
+  const key = await crypto.subtle.importKey("raw", encoder.encode(appSecret), { name:"HMAC", hash:"SHA-256" }, false, ["sign"]);
+  const digest = new Uint8Array(await crypto.subtle.sign("HMAC", key, rawBytes));
+  const expected = bytesToHex(digest), supplied = signatureHeader.slice(7).toLowerCase();
+  if (expected.length !== supplied.length) return false;
+  let difference = 0;
+  for (let i=0;i<expected.length;i++) difference |= expected.charCodeAt(i) ^ supplied.charCodeAt(i);
+  return difference === 0;
+}
+function whatsappMessageText(message) {
+  if (message.type === "text") return String(message.text?.body || "").trim();
+  if (message.type === "button") return String(message.button?.text || "").trim();
+  if (message.type === "interactive") return String(message.interactive?.button_reply?.title || message.interactive?.list_reply?.title || "").trim();
+  if (message.type === "order") {
+    const items = message.order?.product_items || [];
+    return items.map(item => String(item.quantity || 1) + " × " + String(item.product_retailer_id || item.name || "Item")).join(", ") || "WhatsApp catalogue order";
+  }
+  return "Received " + String(message.type || "attachment") + " message on WhatsApp. Please review the original message in WhatsApp.";
+}
 async function recordOrderEvent(env, orderId, message) {
   await env.DB.prepare("INSERT INTO notifications(id,user_id,order_id,kind,message) VALUES(?,NULL,?,?,?)").bind("evt_" + randomHex(10), orderId, "order_event", message).run();
 }
@@ -75,7 +95,7 @@ async function getState(user, env) {
   const [orderRows, settingRows, notificationRows, userRows] = await Promise.all([
     ordersStmt.all(),
     env.DB.prepare("SELECT key,value_json FROM settings").all(),
-    env.DB.prepare("SELECT id,kind,message,order_id,read_at,created_at FROM notifications WHERE kind!='order_event' AND (user_id IS NULL OR user_id=?) ORDER BY created_at DESC LIMIT 100").bind(user.id).all(),
+    env.DB.prepare("SELECT id,kind,message,order_id,read_at,created_at FROM notifications WHERE kind NOT IN ('order_event','whatsapp_dedup') AND (user_id IS NULL OR user_id=?) ORDER BY created_at DESC LIMIT 100").bind(user.id).all(),
     user.role === "admin" ? env.DB.prepare("SELECT * FROM users ORDER BY name").all() : Promise.resolve({ results: [user] })
   ]);
   const settings = {};
@@ -114,6 +134,48 @@ async function handle(request, env) {
       console.error("WaterCart setup failed at stage:", setupStage, error?.stack || error?.message || String(error));
       return fail("Admin setup failed while " + setupStage + (error?.message ? ": " + error.message : "") + ". Please share this message; do not share your PIN or setup secret.", 500);
     }
+  }
+
+  if (path === "/api/whatsapp/webhook" && request.method === "GET") {
+    if (!env.WHATSAPP_VERIFY_TOKEN) return fail("WhatsApp webhook verification is not configured.",503);
+    const mode = url.searchParams.get("hub.mode"), token = url.searchParams.get("hub.verify_token"), challenge = url.searchParams.get("hub.challenge");
+    if (mode !== "subscribe" || token !== env.WHATSAPP_VERIFY_TOKEN || !challenge) return new Response("Forbidden",{status:403,headers:{"content-type":"text/plain"}});
+    return new Response(challenge,{status:200,headers:{"content-type":"text/plain; charset=utf-8","cache-control":"no-store"}});
+  }
+  if (path === "/api/whatsapp/webhook" && request.method === "POST") {
+    if (!env.WHATSAPP_APP_SECRET) return fail("WhatsApp webhook signature verification is not configured.",503);
+    const rawBytes = await request.arrayBuffer();
+    const signature = request.headers.get("x-hub-signature-256");
+    if (!await verifyWhatsAppSignature(rawBytes,signature,env.WHATSAPP_APP_SECRET)) return fail("Invalid WhatsApp webhook signature.",401);
+    let payload;
+    try { payload = JSON.parse(new TextDecoder().decode(rawBytes)); } catch { return fail("Invalid WhatsApp webhook payload."); }
+    if (payload.object !== "whatsapp_business_account") return json({ok:true,ignored:true});
+    for (const entry of payload.entry || []) for (const change of entry.changes || []) {
+      if (change.field !== "messages") continue;
+      const value = change.value || {};
+      for (const message of value.messages || []) {
+        if (!message.id || !message.from) continue;
+        const markerId = "wam_" + (await sha256(String(message.id))).slice(0,40);
+        const claim = await env.DB.prepare("INSERT OR IGNORE INTO notifications(id,user_id,order_id,kind,message) VALUES(?,NULL,NULL,'whatsapp_dedup','')").bind(markerId).run();
+        if ((claim.meta?.changes || 0) !== 1) continue;
+        const contact = (value.contacts || []).find(item => item.wa_id === message.from) || {};
+        const customer = String(contact.profile?.name || "WhatsApp customer").trim();
+        const phone = "+" + String(message.from).replace(/^\+/,"");
+        const messageText = whatsappMessageText(message) || ("WhatsApp " + String(message.type || "message"));
+        const orderId = "WCWA" + randomHex(6).toUpperCase();
+        try {
+          await env.DB.prepare("INSERT INTO orders(id,customer,phone,address,items_json,raw_message,note,source,status,created_label) VALUES(?,?,?,?,?,?,?,?,?,?)")
+            .bind(orderId,customer.slice(0,80),phone.slice(0,30),"","[]",messageText.slice(0,2000),"","WhatsApp","Pending",new Date().toISOString()).run();
+          await env.DB.prepare("UPDATE notifications SET order_id=? WHERE id=?").bind(orderId,markerId).run();
+          await recordOrderEvent(env,orderId,"Order received automatically from WhatsApp · Pending.");
+          if (await notificationEnabled(env,"notifyNewOrder")) await notifyUsers(env,await usersByRole(env,"admin"),orderId,"new_order","New WhatsApp order received: "+customer+" ("+orderId+").");
+        } catch (error) {
+          await env.DB.prepare("DELETE FROM notifications WHERE id=?").bind(markerId).run();
+          throw error;
+        }
+      }
+    }
+    return json({ok:true});
   }
 
   if (path === "/api/login" && request.method === "POST") {
