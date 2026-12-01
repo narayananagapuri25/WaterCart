@@ -115,7 +115,7 @@ async function getState(user, env) {
   const [orderRows, settingRows, notificationRows, userRows] = await Promise.all([
     ordersStmt.all(),
     env.DB.prepare("SELECT key,value_json FROM settings").all(),
-    env.DB.prepare("SELECT id,kind,message,order_id,read_at,created_at FROM notifications WHERE kind NOT IN ('order_event','whatsapp_dedup') AND (user_id IS NULL OR user_id=?) ORDER BY created_at DESC LIMIT 100").bind(user.id).all(),
+    env.DB.prepare("SELECT id,kind,message,order_id,read_at,created_at FROM notifications WHERE kind!='order_event' AND (user_id IS NULL OR user_id=?) ORDER BY created_at DESC LIMIT 100").bind(user.id).all(),
     user.role === "admin" ? env.DB.prepare("SELECT * FROM users ORDER BY name").all() : Promise.resolve({ results: [user] })
   ]);
   const settings = {};
@@ -175,25 +175,18 @@ async function handle(request, env) {
       const value = change.value || {};
       for (const message of value.messages || []) {
         if (!message.id || !message.from) continue;
-        const markerId = "wam_" + (await sha256(String(message.id))).slice(0,40);
-        const claim = await env.DB.prepare("INSERT OR IGNORE INTO notifications(id,user_id,order_id,kind,message) VALUES(?,NULL,NULL,'whatsapp_dedup','')").bind(markerId).run();
-        if ((claim.meta?.changes || 0) !== 1) continue;
         const contact = (value.contacts || []).find(item => item.wa_id === message.from) || {};
         const addressData = whatsappAddressData(message);
         const customer = String(addressData.customer || contact.profile?.name || "WhatsApp customer").trim();
         const phone = "+" + String(addressData.phone || message.from).replace(/^\+/,"");
         const messageText = whatsappMessageText(message) || ("WhatsApp " + String(message.type || "message"));
-        const orderId = "WCWA" + randomHex(6).toUpperCase();
-        try {
-          await env.DB.prepare("INSERT INTO orders(id,customer,phone,address,lat,lng,items_json,raw_message,note,source,status,created_label) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
-            .bind(orderId,customer.slice(0,80),phone.slice(0,30),String(addressData.address||"").slice(0,500),addressData.lat,addressData.lng,"[]",messageText.slice(0,2000),"","WhatsApp","Pending",new Date().toISOString()).run();
-          await env.DB.prepare("UPDATE notifications SET order_id=? WHERE id=?").bind(orderId,markerId).run();
-          await recordOrderEvent(env,orderId,"Order received automatically from WhatsApp · Pending.");
-          if (await notificationEnabled(env,"notifyNewOrder")) await notifyUsers(env,await usersByRole(env,"admin"),orderId,"new_order","New WhatsApp order received: "+customer+" ("+orderId+").");
-        } catch (error) {
-          await env.DB.prepare("DELETE FROM notifications WHERE id=?").bind(markerId).run();
-          throw error;
-        }
+        // A deterministic primary key makes webhook retries and concurrent duplicate deliveries idempotent.
+        const orderId = "WCWA" + (await sha256(String(message.id))).slice(0,20).toUpperCase();
+        const inserted = await env.DB.prepare("INSERT OR IGNORE INTO orders(id,customer,phone,address,lat,lng,items_json,raw_message,note,source,status,created_label) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
+          .bind(orderId,customer.slice(0,80),phone.slice(0,30),String(addressData.address||"").slice(0,500),addressData.lat,addressData.lng,"[]",messageText.slice(0,2000),"","WhatsApp","Pending",new Date().toISOString()).run();
+        if ((inserted.meta?.changes || 0) !== 1) continue;
+        await recordOrderEvent(env,orderId,"Order received automatically from WhatsApp · Pending.");
+        if (await notificationEnabled(env,"notifyNewOrder")) await notifyUsers(env,await usersByRole(env,"admin"),orderId,"new_order","New WhatsApp order received: "+customer+" ("+orderId+").");
       }
     }
     return json({ok:true});
