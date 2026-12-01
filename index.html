@@ -394,19 +394,34 @@
       const binary=atob(normalized+"=".repeat((4-normalized.length%4)%4));
       return Uint8Array.from(binary,function(c){return c.charCodeAt(0);});
     }
+    function applicationServerKeyMatches(subscription,expected){
+      try{
+        const current=subscription.options&&subscription.options.applicationServerKey;
+        if(!current)return false;
+        const bytes=new Uint8Array(current);
+        let binary="";for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode.apply(null,bytes.subarray(i,i+0x8000));
+        return btoa(binary).replace(/=/g,"").replace(/\\+/g,"-").replace(/\\//g,"_")===expected;
+      }catch(error){return false;}
+    }
     async function enableMobileNotifications(){
       if(!("Notification" in window)||!("serviceWorker" in navigator)||!("PushManager" in window)){toast("This browser does not support background push. Use Chrome and install WaterCart to your home screen.");return;}
       try{
         const permission=await Notification.requestPermission();
         if(permission!=="granted"){toast("Notifications are blocked. Allow them in your browser or phone settings.");return;}
         const keyResult=await apiRequest("/api/push/public-key");
-        if(!keyResult.publicKey)throw new Error("WaterCart push key is not configured.");
+        if(!keyResult.publicKey)throw new Error("WaterCart could not initialize its background notification key.");
         const registration=await navigator.serviceWorker.ready;
         let subscription=await registration.pushManager.getSubscription();
+        if(subscription&&!applicationServerKeyMatches(subscription,keyResult.publicKey)){
+          try{await apiRequest("/api/push/unsubscribe","POST",{endpoint:subscription.endpoint});}catch(ignore){}
+          const removed=await subscription.unsubscribe();
+          if(!removed)throw new Error("Please disable the old WaterCart notification subscription in browser settings, then try again.");
+          subscription=null;
+        }
         if(!subscription)subscription=await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:applicationServerKeyBytes(keyResult.publicKey)});
         await apiRequest("/api/push/subscribe","POST",{subscription:subscription.toJSON()});
         const button=document.querySelector("[data-enable-notifications]");if(button)button.textContent="Background alerts enabled";
-        toast("True background push is enabled on this device.",true);
+        toast("Background notifications are enabled on this device.",true);
       }catch(error){toast(error.message||"Could not enable background push.");}
     }
     async function showMobileNotification(item){
