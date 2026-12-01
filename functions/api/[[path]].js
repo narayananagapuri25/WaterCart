@@ -152,7 +152,7 @@ async function handle(request, env) {
     } catch { return fail("Username is already in use.",409); }
     return json({ id },201);
   }
-  const userMatch = path.match(/^\\/api\\/users\\/([A-Za-z0-9_-]+)$/);
+  const userMatch = path.match(/^\/api\/users\/([A-Za-z0-9_-]+)$/);
   if (userMatch && request.method === "PATCH") {
     if (!(await requireAdmin(user))) return fail("Administrator access required.",403);
     const targetId = userMatch[1], d = await bodyJson(request);
@@ -161,7 +161,7 @@ async function handle(request, env) {
     if (!d || typeof d !== "object" || Array.isArray(d)) return fail("Invalid account update.");
     const statements = [];
     if (Object.hasOwn(d,"pin")) {
-      if (!/^\\d{6,12}$/.test(String(d.pin))) return fail("PIN must contain 6–12 digits.");
+      if (!/^\d{6,12}$/.test(String(d.pin))) return fail("PIN must contain 6–12 digits.");
       const salt=randomHex(16), hash=await pinHash(String(d.pin),salt);
       statements.push(env.DB.prepare("UPDATE users SET pin_salt=?,pin_hash=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(salt,hash,targetId));
     }
