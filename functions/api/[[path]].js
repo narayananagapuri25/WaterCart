@@ -1,5 +1,5 @@
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 14;
-const PIN_ITERATIONS = 310000;
+const PIN_ITERATIONS = 100000;
 const encoder = new TextEncoder();
 
 function json(data, status = 200, headers = {}) {
