@@ -431,22 +431,26 @@
       try{const registration=await navigator.serviceWorker.ready;await registration.showNotification(title,options);}
       catch(error){try{new Notification(title,options);}catch(ignore){}}
     }
+    async function pollWaterCartNotifications(){
+      if(!currentUser||document.hidden)return;
+      const beforeIds=new Set((state.notifications||[]).map(function(n){return n.id;}));
+      try{
+        await loadAccountState();
+        const fresh=(state.notifications||[]).filter(function(n){return !beforeIds.has(n.id);});
+        if(fresh.length){
+          fresh.slice().reverse().forEach(function(item){showMobileNotification(item);});
+          render();
+          toast(fresh.length===1?"New WaterCart notification.":fresh.length+" new WaterCart notifications.",true);
+        }
+      }catch(error){console.warn("WaterCart notification refresh failed:",error);}
+    }
     function startNotificationPolling(){
       if(notificationPollTimer)return;
-      notificationPollTimer=setInterval(async function(){
-        if(!currentUser||document.hidden)return;
-        const beforeIds=new Set((state.notifications||[]).map(function(n){return n.id;}));
-        try{
-          await loadAccountState();
-          const fresh=(state.notifications||[]).filter(function(n){return !beforeIds.has(n.id);});
-          if(fresh.length){
-            fresh.slice().reverse().forEach(function(item){showMobileNotification(item);});
-            render();
-            toast(fresh.length===1?"New WaterCart notification.":fresh.length+" new WaterCart notifications.");
-          }
-        }catch(error){console.warn("WaterCart background refresh failed:",error);}
-      },20000);
+      pollWaterCartNotifications();
+      notificationPollTimer=setInterval(pollWaterCartNotifications,5000);
     }
+    document.addEventListener("visibilitychange",function(){if(!document.hidden&&currentUser)pollWaterCartNotifications();});
+    window.addEventListener("focus",function(){if(currentUser)pollWaterCartNotifications();});
     function stopNotificationPolling(){if(notificationPollTimer){clearInterval(notificationPollTimer);notificationPollTimer=null;}}
     let installPrompt=null;
     window.addEventListener("beforeinstallprompt",function(e){e.preventDefault();installPrompt=e;});
