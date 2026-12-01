@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = "watercart-shell-v4";
+const CACHE_NAME = "watercart-shell-v5";
 const APP_SHELL = [
   "/",
   "/index.html",
@@ -30,6 +30,13 @@ self.addEventListener("fetch", event => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+
+  // Never cache authenticated API responses. A cached /api/me can resurrect
+  // a logged-out UI while the server has already revoked the session.
+  if (url.pathname.startsWith("/api/")) {
+    event.respondWith(fetch(request, { cache: "no-store" }));
+    return;
+  }
 
   if (request.mode === "navigate") {
     event.respondWith(
