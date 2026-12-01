@@ -185,5 +185,8 @@ async function handle(request, env) {
 
 export async function onRequest(context) {
   try { return await handle(context.request, context.env); }
-  catch (error) { return json({ error: "Internal server error." }, 500); }
+  catch (error) {
+    console.error("WaterCart API request failed:", error?.stack || error?.message || String(error));
+    return json({ error: "Internal server error. Check the WaterCart Pages Function logs for the request error." }, 500);
+  }
 }
