@@ -1,96 +1,90 @@
 # WaterCart
 
-**Pure Water. Delivered.**  
-A responsive, browser-based Progressive Web App for a WhatsApp-driven water delivery operation.
+**Pure Water. Delivered.**
 
-## Product shape
+WaterCart is a WhatsApp-first order intake and delivery management PWA for a water delivery business. It is not an ecommerce catalogue or customer shopping app.
 
-- **One PWA, two roles:** Admin and Salesperson.
-- **Passcode-only entry:** the passcode determines the account and role; there is no customer shopping portal and no separate management app.
-- **Admin workspace:** dashboard, WhatsApp order inbox, order confirmation, salesperson assignment, delivery tracking, customers, reports and settings.
-- **Salesperson workspace:** personal delivery queue, customer contact, product quantities, delivery location, Google Maps navigation, delivery status and history.
-- **Visual system:** WaterCart blue, deep navy, aqua, white surfaces, rounded cards and responsive mobile navigation.
-- **PWA shell:** web manifest, app icon and service worker for installability and cached app-shell access.
+## Product workflow
 
-## Cloudflare backend foundation
+- Admin captures orders manually from WhatsApp or receives them automatically through the Meta WhatsApp Business Platform webhook.
+- Incoming webhook messages create **Pending** orders only. They are never auto-confirmed.
+- Admin reviews and edits customer name, WhatsApp number, delivery address and original message; confirms orders; assigns or reassigns salespeople; and manages the full order status.
+- Salespeople see only their assigned deliveries and can update delivery status and delivery notes.
+- Order activity records creation, status changes, assignment changes and edits.
+- In-app notifications cover new orders, assignments and delivery-status updates. The app refreshes notification state while open; OS-level push notifications are not implemented yet.
+- Admin settings include business details and notification preferences.
 
-The repository now includes a Cloudflare Pages Functions API in `functions/api/[[path]].js` and the D1 schema in `schema.sql`. The frontend is still the browser-only demo until the D1 binding is configured and the UI is migrated to the API; do not use the current demo PINs for real customer data.
+## Stack and deployment
 
-### Cloudflare setup (one-time)
+- Static HTML/CSS/JavaScript PWA, deployed on Cloudflare Pages.
+- Cloudflare Pages Functions API in `functions/api/[[path]].js`.
+- Cloudflare D1 database: `watercart-production`, binding name `DB`.
+- Main production URL: https://watercart.pages.dev
+- No separate Worker deployment or frontend build step is required.
 
-1. In Cloudflare Dashboard → Workers & Pages → D1, create a database named `watercart-production`.
-2. Open the database Console and execute the complete contents of `schema.sql`.
-3. Open the `watercart` Pages project → Settings → Functions → D1 database bindings. Add a binding with variable name `DB` and select `watercart-production`.
-4. In Pages → Settings → Variables and Secrets, add a secret named `BOOTSTRAP_SECRET` with a long random value. Keep it private.
-5. Let the next Pages deployment finish. Check `https://watercart.pages.dev/api/health`; it should report the database as connected.
-6. Create the first administrator once by sending a POST request to `/api/setup` with header `X-Setup-Secret: <your secret>` and JSON body containing `name`, `username`, `pin` (6–12 digits), and optional `phone`. This endpoint permanently disables further setup after the first user is created.
+## Cloudflare configuration
 
-Example setup request (replace values locally; never commit the secret):
+The Pages project requires:
+- D1 binding `DB` connected to `watercart-production`.
+- Encrypted secret `BOOTSTRAP_SECRET` for the one-time first Admin setup.
+- For Meta WhatsApp inbound webhooks, encrypted secrets `WHATSAPP_VERIFY_TOKEN` and `WHATSAPP_APP_SECRET`.
+
+The D1 schema is in `schema.sql`. The production database has already been initialized. Do not re-run destructive SQL or reset production data.
+
+Health check:
+`GET /api/health`
+
+One-time Admin setup:
+`https://watercart.pages.dev/setup.html`
+
+Never commit or share setup secrets, Meta App Secrets, access tokens or user PINs.
+
+## Meta WhatsApp inbound webhook
+
+The receive-only webhook endpoint is:
+
+`https://watercart.pages.dev/api/whatsapp/webhook`
+
+Configure it in the Meta App Dashboard under WhatsApp → Configuration (the exact menu may vary by app setup):
+
+1. Add the encrypted Pages secret `WHATSAPP_VERIFY_TOKEN`. Choose a long random value and enter the same value in Meta's Verify Token field.
+2. Add the encrypted Pages secret `WHATSAPP_APP_SECRET` using the App Secret from Meta App Settings → Basic. This is different from the Verify Token.
+3. Set the Callback URL to the endpoint above and complete Meta's verification.
+4. Subscribe the WhatsApp Business Account to the `messages` webhook field.
+5. Send a test message to the connected WhatsApp Business number.
+
+The GET handshake returns Meta's challenge only when the verify token matches. Every POST is validated against `X-Hub-Signature-256` using the Meta App Secret. Webhook message IDs are used for duplicate suppression, so Meta retries do not create repeated orders.
+
+Inbound messages create Pending orders using the WhatsApp contact profile name (when provided), sender number and message text. Missing names use a review placeholder. Media attachments are not downloaded and location coordinates are not parsed yet; review those in WhatsApp and complete the order in WaterCart. The webhook does not send WhatsApp replies or outbound messages, so no permanent access token is required for inbound-only capture.
+
+## API overview
+
+- `GET /api/health` — D1 connectivity.
+- `POST /api/setup` — one-time Admin bootstrap.
+- `POST /api/login`, `POST /api/logout`, `GET /api/me` — server-side session authentication.
+- `GET /api/state` — role-filtered orders, users, settings and notifications.
+- `POST /api/orders` — Admin manual WhatsApp order capture.
+- `GET /api/orders/:id/history` — order activity timeline.
+- `PATCH /api/orders/:id` — Admin order management or assigned-salesperson delivery updates.
+- `PUT /api/settings` — Admin settings and notification preferences.
+- `GET /api/whatsapp/webhook`, `POST /api/whatsapp/webhook` — Meta verification and inbound message processing.
+
+PINs are stored as PBKDF2-SHA-256 hashes with per-user random salts. Session tokens are stored only as SHA-256 hashes and issued through secure HttpOnly cookies. API responses are not cached.
+
+## Known next steps
+
+- Configure Meta webhook secrets and subscribe the business number to the `messages` field.
+- Test a real inbound message and confirm one Pending order appears, then test duplicate webhook delivery.
+- Test Admin-to-salesperson assignment and the complete delivery lifecycle on real devices.
+- Add media download/location parsing if the business workflow needs it.
+- Add Web Push only if native device notifications are required.
+
+## Local preview
+
+Run a local static server from the repository root:
+
 ```bash
-curl -X POST https://watercart.pages.dev/api/setup \
-  -H 'content-type: application/json' \
-  -H 'x-setup-secret: YOUR_BOOTSTRAP_SECRET' \
-  -d '{"name":"WaterCart Admin","username":"admin","pin":"CHOOSE_A_6_TO_12_DIGIT_PIN"}'
+python3 -m http.server 8080
 ```
 
-### API currently available
-
-- `GET /api/health` — database binding check.
-- `POST /api/setup` — one-time first-admin bootstrap.
-- `POST /api/login`, `POST /api/logout`, `GET /api/me` — server-side authentication with a secure HttpOnly session cookie.
-- `GET /api/state` — role-filtered state; salespersons only receive their assigned orders.
-- `POST /api/orders` — admin creates a pending WhatsApp order.
-- `PATCH /api/orders/:id` — admin manages order fields; assigned salesperson can update delivery status only.
-- `PUT /api/settings` — admin-only settings updates.
-
-PINs are stored as PBKDF2-SHA-256 hashes with per-user random salts; session tokens are stored only as SHA-256 hashes. The API does not expose PIN hashes. The app UI has not yet been switched over to these endpoints, and WhatsApp webhook ingestion and offline synchronization remain future integration steps.
-
-## Run locally
-
-This is a static PWA and does not need a build step.
-
-Run: python3 -m http.server 8080
-
-Open http://localhost:8080. A local static server is required for service workers; opening index.html as a file URL will not enable PWA features.
-
-## Demo access codes
-
-The first UI build uses browser-only demo authentication:
-
-| Role | Passcode | Account |
-|---|---:|---|
-| Admin | 2468 | Admin |
-| Salesperson | 1357 | Ramesh Kumar |
-| Salesperson | 8642 | Priya Sharma |
-
-Admin can add demo salesperson profiles and change their demo PINs from Settings. Demo records are saved in that browser's local storage. Use Settings → Reset demo to restore the sample dataset.
-
-## Important: demo build vs production
-
-This branch implements the responsive interface and interactive sample workflow. It does **not** yet connect to a live WhatsApp Business number or a server-side database.
-
-Before real orders or real passcodes are used, implement and deploy:
-1. A Cloudflare Worker API and D1 schema for users, customers, inbound WhatsApp messages, orders, assignments, delivery events and push subscriptions.
-2. Server-side passcode verification using salted password hashing, session tokens, role checks, rate limiting and audit logs. Remove the browser-only demo PINs.
-3. A Meta WhatsApp Business Platform webhook: verify the webhook, validate inbound events, preserve the original messages, parse product/quantity text and location messages, and create a **draft** only. Do not auto-confirm orders.
-4. Idempotency for webhook retries, message-to-order grouping, admin review/confirmation and assignment notifications.
-5. Web Push subscription and delivery for salesperson notifications. Browser notification delivery depends on permission and device/browser settings.
-6. Production error handling, backups, access control and real-device testing.
-
-The map illustration in the dashboard is a design preview. The Navigate action opens Google Maps with the sample order coordinates. Live customer pins must be persisted from WhatsApp location messages before production use.
-
-## Cloudflare Pages
-
-The project is plain static HTML/CSS/JavaScript. Connect this repository to Cloudflare Pages with no framework build command and the repository root as the output directory. Deploy from the feature branch for preview; merge to main only after review and backend configuration.
-
-## Project files
-
-- index.html — complete responsive UI and demo interactions.
-- manifest.webmanifest — PWA metadata.
-- sw.js — app-shell service worker.
-- assets/watercart-icon.svg — WaterCart app icon.
-- _headers — static response headers.
-
-## Security note
-
-The demo PINs and local storage are for visual and interaction testing only. They are not secure authentication and must not be used for live staff access or customer data.
+Open http://localhost:8080. Authenticated API features require the deployed Cloudflare Pages environment and D1 binding.
