@@ -104,7 +104,7 @@ async function ensureVapidKeyTable(env) {
 function base64UrlEncode(value) {
   const bytes=typeof value==="string"?encoder.encode(value):new Uint8Array(value);
   let binary=""; for(let i=0;i<bytes.length;i+=0x8000) binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000));
-  return btoa(binary).replace(/=/g,"").replace(/\\+/g,"-").replace(/\\//g,"_");
+  return btoa(binary).replace(/=/g,"").replace(/\+/g,"-").replace(/\//g,"_");
 }
 function base64UrlDecode(value) {
   const normalized=String(value).replace(/-/g,"+").replace(/_/g,"/");
@@ -166,16 +166,16 @@ async function encryptWebPush(subscription,serverPublicKey,payload) {
   const sharedSecret=await crypto.subtle.deriveBits({name:"ECDH",public:userPublicKey},ephemeral.privateKey,256);
 
   const authMaterial=await crypto.subtle.importKey("raw",sharedSecret,"HKDF",false,["deriveBits"]);
-  const info=concatBytes(encoder.encode("WebPush: info\\0"),userPublicBytes,serverPublicBytes);
+  const info=concatBytes(encoder.encode("WebPush: info\0"),userPublicBytes,serverPublicBytes);
   const ikm=await crypto.subtle.deriveBits({name:"HKDF",hash:"SHA-256",salt:authSecret,info},authMaterial,256);
   const salt=crypto.getRandomValues(new Uint8Array(16));
   const ikmKey=await crypto.subtle.importKey("raw",ikm,"HKDF",false,["deriveBits"]);
   const contentKey=await crypto.subtle.deriveBits(
-    {name:"HKDF",hash:"SHA-256",salt,info:encoder.encode("Content-Encoding: aes128gcm\\0")},
+    {name:"HKDF",hash:"SHA-256",salt,info:encoder.encode("Content-Encoding: aes128gcm\0")},
     ikmKey,128
   );
   const nonce=await crypto.subtle.deriveBits(
-    {name:"HKDF",hash:"SHA-256",salt,info:encoder.encode("Content-Encoding: nonce\\0")},
+    {name:"HKDF",hash:"SHA-256",salt,info:encoder.encode("Content-Encoding: nonce\0")},
     ikmKey,96
   );
   const aesKey=await crypto.subtle.importKey("raw",contentKey,{name:"AES-GCM"},false,["encrypt"]);
