@@ -55,7 +55,7 @@ Configure it in the Meta App Dashboard under WhatsApp → Configuration (the exa
 
 The GET handshake returns Meta's challenge only when the verify token matches. Every POST is validated against `X-Hub-Signature-256` using the Meta App Secret. Webhook message IDs are used for duplicate suppression, so Meta retries do not create repeated orders.
 
-Inbound messages create Pending orders using the WhatsApp contact profile name (when provided), sender number and message text. Missing names use a review placeholder. Media attachments are not downloaded and location coordinates are not parsed yet; review those in WhatsApp and complete the order in WaterCart. The webhook does not send WhatsApp replies or outbound messages, so no permanent access token is required for inbound-only capture.
+Inbound messages create Pending orders using the WhatsApp contact profile name (when provided), sender number and message text. Missing names use a review placeholder. Media attachments are not downloaded; shared WhatsApp location pins and structured address replies are captured when supplied. Review missing address details in WhatsApp and complete the order in WaterCart. The webhook does not send WhatsApp replies or outbound messages, so no permanent access token is required for inbound-only capture.
 
 ## API overview
 
