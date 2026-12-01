@@ -152,6 +152,34 @@ async function handle(request, env) {
     } catch { return fail("Username is already in use.",409); }
     return json({ id },201);
   }
+  const userMatch = path.match(/^\\/api\\/users\\/([A-Za-z0-9_-]+)$/);
+  if (userMatch && request.method === "PATCH") {
+    if (!(await requireAdmin(user))) return fail("Administrator access required.",403);
+    const targetId = userMatch[1], d = await bodyJson(request);
+    const target = await env.DB.prepare("SELECT id,role FROM users WHERE id=?").bind(targetId).first();
+    if (!target || target.role !== "sales") return fail("Salesperson account not found.",404);
+    if (!d || typeof d !== "object" || Array.isArray(d)) return fail("Invalid account update.");
+    const statements = [];
+    if (Object.hasOwn(d,"pin")) {
+      if (!/^\\d{6,12}$/.test(String(d.pin))) return fail("PIN must contain 6–12 digits.");
+      const salt=randomHex(16), hash=await pinHash(String(d.pin),salt);
+      statements.push(env.DB.prepare("UPDATE users SET pin_salt=?,pin_hash=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(salt,hash,targetId));
+    }
+    if (Object.hasOwn(d,"active")) {
+      if (typeof d.active !== "boolean") return fail("Active must be true or false.");
+      statements.push(env.DB.prepare("UPDATE users SET active=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(d.active?1:0,targetId));
+      if (!d.active) statements.push(env.DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(targetId));
+    }
+    if (Object.hasOwn(d,"name")) {
+      if (!String(d.name||"").trim()) return fail("Name cannot be empty.");
+      statements.push(env.DB.prepare("UPDATE users SET name=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(String(d.name).trim().slice(0,100),targetId));
+    }
+    if (Object.hasOwn(d,"phone")) {
+      statements.push(env.DB.prepare("UPDATE users SET phone=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(String(d.phone||"").trim().slice(0,30),targetId));
+    }
+    if (statements.length) await env.DB.batch(statements);
+    return json({ok:true});
+  }
   return fail("Not found.",404);
 }
 
