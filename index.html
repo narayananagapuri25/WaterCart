@@ -12,7 +12,15 @@
   <style>
     :root{--navy:#062e68;--navy-2:#0a3d7f;--blue:#0868c9;--blue-2:#1685e8;--sky:#eaf5ff;--aqua:#dff5ff;--ink:#102544;--muted:#70829a;--line:#e3ebf4;--panel:#fff;--bg:#f3f8fe;--green:#0b9a64;--green-bg:#e6f8ef;--orange:#e98127;--orange-bg:#fff2e6;--red:#d94b56;--red-bg:#fff0f1;--purple:#7956d8;--purple-bg:#f1edff;--shadow:0 16px 46px rgba(17,67,122,.10);--radius:20px}
     *{box-sizing:border-box}html,body{margin:0;min-height:100%;font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink);background:var(--bg)}button,input,select{font:inherit}button{cursor:pointer}a{color:inherit;text-decoration:none}
-    .hidden{display:none!important}.muted{color:var(--muted)}.tiny{font-size:11px}.small{font-size:13px}.strong{font-weight:750}.eyebrow{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:#7b91aa;font-weight:800}.brand{display:flex;align-items:center;gap:11px;color:var(--navy);font-weight:900;letter-spacing:-.045em;font-size:29px}.brand-mark{width:46px;height:46px;display:grid;place-items:center;border-radius:15px;background:linear-gradient(145deg,#24a7ff,#0754b4);box-shadow:0 8px 20px rgba(8,104,201,.24);color:#fff}.brand-mark svg{width:31px;height:31px}.brand .cart{color:#1885e6}.tagline{font-size:13px;letter-spacing:.015em;font-weight:650;color:#42658e;margin-top:2px}
+    .hidden{display:none!important}
+    .wc-loading{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:radial-gradient(ellipse at 15% 90%,#bfe9ff 0,transparent 38%),radial-gradient(ellipse at 90% 10%,#c9eaff 0,transparent 38%),linear-gradient(135deg,#f6fbff,#e7f4ff 65%,#dff2ff);color:#12365f}
+    .wc-loading-brand{display:flex;align-items:center;gap:12px;font-size:30px;font-weight:900;letter-spacing:-.05em}
+    .wc-loading-mark{width:54px;height:54px;display:grid;place-items:center;border-radius:17px;background:linear-gradient(145deg,#24a7ff,#0754b4);box-shadow:0 9px 24px #0874c333;color:white}
+    .wc-loading-mark svg{width:36px;height:36px}
+    .wc-loading-sub{font-size:13px;font-weight:650;color:#527397}
+    .wc-spinner{width:28px;height:28px;border:3px solid #c9e2f8;border-top-color:#087ce0;border-radius:50%;animation:wcspin .8s linear infinite}
+    @keyframes wcspin{to{transform:rotate(360deg)}}
+    .muted{color:var(--muted)}.tiny{font-size:11px}.small{font-size:13px}.strong{font-weight:750}.eyebrow{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:#7b91aa;font-weight:800}.brand{display:flex;align-items:center;gap:11px;color:var(--navy);font-weight:900;letter-spacing:-.045em;font-size:29px}.brand-mark{width:46px;height:46px;display:grid;place-items:center;border-radius:15px;background:linear-gradient(145deg,#24a7ff,#0754b4);box-shadow:0 8px 20px rgba(8,104,201,.24);color:#fff}.brand-mark svg{width:31px;height:31px}.brand .cart{color:#1885e6}.tagline{font-size:13px;letter-spacing:.015em;font-weight:650;color:#42658e;margin-top:2px}
     .btn{border:0;border-radius:13px;padding:11px 16px;font-weight:750;display:inline-flex;gap:8px;align-items:center;justify-content:center;transition:transform .16s,box-shadow .16s,background .16s}.btn:hover{transform:translateY(-1px)}.btn:disabled{opacity:.5;cursor:not-allowed;transform:none}.btn-primary{color:#fff;background:linear-gradient(135deg,#087ce0,#0752ad);box-shadow:0 8px 18px rgba(8,104,201,.18)}.btn-primary:hover{box-shadow:0 12px 22px rgba(8,104,201,.24)}.btn-soft{background:#edf6ff;color:#075eb8}.btn-white{background:#fff;color:var(--navy);border:1px solid var(--line)}.btn-green{background:#e7f8ef;color:#08794e}.btn-danger{background:#fff0f1;color:#ba3441}.btn-icon{width:38px;height:38px;padding:0;background:#f1f6fc;color:#335274;border:1px solid #e5edf6}.icon{width:19px;height:19px;display:inline-block;vertical-align:middle;flex:none}.pill{display:inline-flex;align-items:center;gap:6px;padding:5px 9px;border-radius:999px;font-size:11px;font-weight:800;white-space:nowrap}.pill.blue{background:#e6f2ff;color:#1269c2}.pill.green{background:var(--green-bg);color:#08794e}.pill.orange{background:var(--orange-bg);color:#b86618}.pill.purple{background:var(--purple-bg);color:#6743bf}.pill.red{background:var(--red-bg);color:#bd3844}.pill.gray{background:#eef2f7;color:#63748a}
     /* Login */
     .login-screen{min-height:100vh;display:grid;grid-template-columns:minmax(340px,480px) 1fr;overflow:hidden;background:radial-gradient(ellipse at 0% 100%,#bfe9ff 0,transparent 34%),radial-gradient(ellipse at 100% 0%,#cae9ff 0,transparent 38%),linear-gradient(135deg,#f6fbff,#eaf5ff 60%,#dff2ff)}
@@ -46,7 +54,12 @@
     <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2 20 5v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5l8-3Z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m8 12 2.5 2.5L16 9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
     <symbol id="i-logout" viewBox="0 0 24 24"><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5M15 16l4-4-4-4M19 12H9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   </svg>
-  <div id="login" class="login-screen">
+  <div id="wc-loading" class="wc-loading" role="status" aria-live="polite">
+    <div class="wc-loading-brand"><span class="wc-loading-mark"><svg><use href="#i-dropcart"/></svg></span><span>Water<span style="color:#1885e6">Cart</span></span></div>
+    <div class="wc-spinner" aria-hidden="true"></div>
+    <div class="wc-loading-sub">Checking your secure session…</div>
+  </div>
+  <div id="login" class="login-screen hidden">
     <section class="login-left">
       <div class="login-brand">
         <div class="brand"><span class="brand-mark"><svg><use href="#i-dropcart"/></svg></span><span>Water<span class="cart">Cart</span></span></div>
@@ -149,8 +162,8 @@
         document.getElementById("login-passcode").focus();
       }finally{if(submit){submit.disabled=false;submit.textContent="Sign in";}}
     });
-    function showLogin(){try{sessionStorage.removeItem(SESSION_KEY);}catch(e){}document.getElementById("app").classList.add("hidden");document.getElementById("login").classList.remove("hidden");currentUser=null;document.getElementById("login-form").reset();}
-    function showApp(){document.getElementById("login").classList.add("hidden");document.getElementById("app").classList.remove("hidden");render();}
+    function showLogin(){try{sessionStorage.removeItem(SESSION_KEY);}catch(e){}document.getElementById("wc-loading").classList.add("hidden");document.getElementById("app").classList.add("hidden");document.getElementById("login").classList.remove("hidden");currentUser=null;document.getElementById("login-form").reset();}
+    function showApp(){document.getElementById("wc-loading").classList.add("hidden");document.getElementById("login").classList.add("hidden");document.getElementById("app").classList.remove("hidden");render();}
     async function logout(){try{await apiRequest("/api/logout","POST",{});}catch(error){console.error("WaterCart logout failed:",error);}showLogin();toast("You have been signed out.");}
     function toast(message,success){const root=document.getElementById("toast-root");root.innerHTML='<div class="toast '+(success?"success":"")+'">'+esc(message)+'</div>';setTimeout(function(){root.innerHTML="";},2800);}
     function setPage(page){currentPage=page;searchTerm="";render();}
@@ -336,14 +349,16 @@
     (async function restoreServerSession(){
       try{
         const response=await fetch("/api/me",{credentials:"same-origin",cache:"no-store"});
-        if(!response.ok){sessionStorage.removeItem(SESSION_KEY);return;}
-        const result=await response.json();currentUser=result.user;
+        if(!response.ok){showLogin();return;}
+        const result=await response.json();
+        if(!result||!result.user||!result.user.id){showLogin();return;}
+        currentUser=result.user;
         await loadAccountState();
         let savedSession=null;try{savedSession=JSON.parse(sessionStorage.getItem(SESSION_KEY)||"null");}catch(ignore){}
         const allowedPages=navItems().map(function(item){return item.id;});
         currentPage=savedSession&&allowedPages.includes(savedSession.page)?savedSession.page:(currentUser.role==="admin"?"dashboard":"deliveries");
         showApp();
-      }catch(error){console.error("WaterCart session restore failed:",error);}
+      }catch(error){console.error("WaterCart session restore failed:",error);showLogin();}
     })();
     if("serviceWorker" in navigator){window.addEventListener("load",function(){navigator.serviceWorker.register("/sw.js").catch(function(){/* Offline support is optional in preview environments. */});});}
     document.addEventListener("keydown",function(e){if(e.key==="Escape")closeModal();});
