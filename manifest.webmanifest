@@ -1,0 +1,21 @@
+{
+  "id": "/",
+  "name": "WaterCart — Pure Water. Delivered.",
+  "short_name": "WaterCart",
+  "description": "WhatsApp-driven water delivery order desk and salesperson delivery app.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f3f8fe",
+  "theme_color": "#0756a8",
+  "categories": ["business", "productivity"],
+  "icons": [
+    {
+      "src": "/assets/watercart-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
