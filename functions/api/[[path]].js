@@ -10,8 +10,19 @@ function bytesToHex(bytes) { return [...new Uint8Array(bytes)].map(x => x.toStri
 function randomHex(size = 32) { const b = crypto.getRandomValues(new Uint8Array(size)); return bytesToHex(b); }
 async function sha256(value) { return bytesToHex(await crypto.subtle.digest("SHA-256", encoder.encode(value))); }
 async function pinHash(pin, salt) {
-  const key = await crypto.subtle.importKey("raw", encoder.encode(pin), "PBKDF2", false, ["deriveBits"]);
-  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt: Uint8Array.from(salt.match(/.{2}/g).map(x => parseInt(x,16))), iterations: PIN_ITERATIONS, hash: "SHA-256" }, key, 256);
+  let key;
+  try {
+    key = await crypto.subtle.importKey("raw", encoder.encode(pin), "PBKDF2", false, ["deriveBits"]);
+  } catch (error) {
+    throw new Error("PIN_HASH_IMPORT_FAILED (" + (error?.name || "Error") + ")");
+  }
+  let bits;
+  try {
+    const saltBytes = Uint8Array.from(salt.match(/.{2}/g), byte => Number.parseInt(byte, 16));
+    bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt: saltBytes, iterations: PIN_ITERATIONS, hash: "SHA-256" }, key, 256);
+  } catch (error) {
+    throw new Error("PIN_HASH_DERIVE_FAILED (" + (error?.name || "Error") + ")");
+  }
   return bytesToHex(bits);
 }
 function cookieValue(request, name) {
@@ -84,7 +95,7 @@ async function handle(request, env) {
       return json({ ok: true, message: "Admin account created. Sign in using the new credentials." }, 201);
     } catch (error) {
       console.error("WaterCart setup failed at stage:", setupStage, error?.stack || error?.message || String(error));
-      return fail("Admin setup failed while " + setupStage + ". Please share this message; do not share your PIN or setup secret.", 500);
+      return fail("Admin setup failed while " + setupStage + (error?.message ? ": " + error.message : "") + ". Please share this message; do not share your PIN or setup secret.", 500);
     }
   }
 
