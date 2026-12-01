@@ -156,7 +156,7 @@ async function handle(request, env) {
     return json({ ok:true });
   }
 
-  const orderMatch = path.match(/^\/api\/orders\/([A-Za-z0-9_-]+)$/);
+  const orderMatch = path.match(/^\/api\/orders\/([A-Za-z0-9_-]+)(?:\/history)?$/);
   if (path === "/api/orders" && request.method === "POST") {
     if (!(await requireAdmin(user))) return fail("Administrator access required.", 403);
     const d = await bodyJson(request);
