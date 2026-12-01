@@ -175,7 +175,7 @@
       const items=navItems();
       const sidebar=items.map(function(n){return'<button class="nav-btn '+(currentPage===n.id?"active":"")+'" data-page="'+n.id+'">'+icon(n.icon)+'<span>'+n.label+'</span></button>';}).join("");
       const mobile=items.slice(0,4).map(function(n){return'<button class="mobile-nav '+(currentPage===n.id?"active":"")+'" data-page="'+n.id+'">'+icon(n.icon)+'<span>'+n.label+'</span></button>';}).join("");
-      app.innerHTML='<aside class="sidebar"><div class="brand"><span class="brand-mark"><svg><use href="#i-dropcart"/></svg></span><span>Water<span style="color:#62b8ff">Cart</span></span></div><div class="role-label">'+icon(currentUser.role==="admin"?"shield":"truck")+(currentUser.role==="admin"?"Admin Panel":"Salesperson")+'</div><div class="nav-label">Workspace</div><nav class="nav">'+sidebar+'</nav><div class="sidebar-bottom"><div class="connection-state"><b><span class="connection-dot"></span>WhatsApp inbox</b>Manual capture enabled · live inbox not connected</div><div class="user-mini"><div class="avatar">'+esc(currentUser.name.charAt(0))+'</div><div style="min-width:0;flex:1"><div class="name">'+esc(currentUser.name)+'</div><div class="role">'+(currentUser.role==="admin"?"Administrator":"Delivery partner")+'</div></div><button class="btn btn-icon" data-action="logout" title="Sign out">'+icon("logout")+'</button></div></div></aside><main class="main"><header class="topbar"><div><div class="top-title">'+esc(pageTitle())+'</div><div class="top-sub">WaterCart · Pure Water. Delivered.</div></div><div class="top-actions"><span class="top-role '+(currentUser.role==="sales"?"sales":"")+'">'+icon(currentUser.role==="admin"?"shield":"truck")+(currentUser.role==="admin"?"Admin Panel":"Salesperson")+'</span><div class="notification-wrap"><button class="btn btn-icon notification-btn" data-action="notifications" aria-label="Notifications" aria-expanded="false">'+icon("bell")+'<span class="notification-count '+(state.notifications.some(function(n){return !n.readAt;})?"":"hidden")+'">'+state.notifications.filter(function(n){return !n.readAt;}).length+'</span></button><div class="notification-panel hidden" id="notification-panel"><div class="notification-panel-head"><span class="notification-panel-title">Notifications</span><button class="text-link" data-notifications-read-all>Mark all read</button></div>'+(state.notifications.length?state.notifications.slice(0,30).map(function(n){return'<div class="notification-item '+(n.readAt?"":"unread")+'" data-notification-id="'+esc(n.id)+'" data-notification-order="'+esc(n.orderId||"")+'"><span class="notification-dot" style="'+(n.readAt?"background:#cbd6e2":"")+'"></span><div class="notification-copy">'+esc(n.text)+'<div class="notification-time">'+esc(n.at||"")+'</div></div></div>';}).join(""):'<div class="notification-empty">No notifications yet. New orders and delivery updates will appear here.</div>')+'</div></div><div class="profile-wrap"><button class="profile-trigger" data-action="profile-menu" aria-label="Open current user profile menu" aria-haspopup="true" aria-expanded="false"><span class="avatar">'+esc(currentUser.name.charAt(0))+'</span></button><div class="profile-menu hidden" id="profile-menu"><div class="profile-menu-head"><div class="profile-menu-name">'+esc(currentUser.name)+'</div><div class="profile-menu-role">'+(currentUser.role==="admin"?"Administrator":"Salesperson")+'</div></div>'+(currentUser.role==="admin"?'<button class="profile-menu-item" data-page="settings">'+icon("settings")+'<span>Settings</span></button>':'<button class="profile-menu-item" data-page="profile">'+icon("users")+'<span>My profile</span></button>')+'<button class="profile-menu-item" data-action="logout">'+icon("logout")+'<span>Sign out</span></button></div></div></div></header><section class="page" id="page-content">'+renderPage()+'</section><nav class="mobile-bottom">'+mobile+'<button class="mobile-nav" data-action="logout">'+icon("logout")+'<span>Logout</span></button></nav></main>';
+      app.innerHTML='<aside class="sidebar"><div class="brand"><span class="brand-mark"><svg><use href="#i-dropcart"/></svg></span><span>Water<span style="color:#62b8ff">Cart</span></span></div><div class="role-label">'+icon(currentUser.role==="admin"?"shield":"truck")+(currentUser.role==="admin"?"Admin Panel":"Salesperson")+'</div><div class="nav-label">Workspace</div><nav class="nav">'+sidebar+'</nav><div class="sidebar-bottom"><div class="connection-state"><b><span class="connection-dot"></span>WhatsApp inbox</b>Manual capture enabled · live inbox not connected</div><div class="user-mini"><div class="avatar">'+esc(currentUser.name.charAt(0))+'</div><div style="min-width:0;flex:1"><div class="name">'+esc(currentUser.name)+'</div><div class="role">'+(currentUser.role==="admin"?"Administrator":"Delivery partner")+'</div></div><button class="btn btn-icon" data-action="logout" title="Sign out">'+icon("logout")+'</button></div></div></aside><main class="main"><header class="topbar"><div><div class="top-title">'+esc(pageTitle())+'</div><div class="top-sub">WaterCart · Pure Water. Delivered.</div></div><div class="top-actions"><span class="top-role '+(currentUser.role==="sales"?"sales":"")+'">'+icon(currentUser.role==="admin"?"shield":"truck")+(currentUser.role==="admin"?"Admin Panel":"Salesperson")+'</span><div class="notification-wrap"><button class="btn btn-icon notification-btn" data-action="notifications" aria-label="Notifications" aria-expanded="false">'+icon("bell")+'<span class="notification-count '+(state.notifications.some(function(n){return !n.readAt;})?"":"hidden")+'">'+state.notifications.filter(function(n){return !n.readAt;}).length+'</span></button><div class="notification-panel hidden" id="notification-panel"><div class="notification-panel-head"><span class="notification-panel-title">Notifications</span><button class="text-link" data-notifications-read-all>Mark all read</button></div><div style="padding:9px 13px;border-bottom:1px solid #edf1f6;display:flex;align-items:center;justify-content:space-between;gap:8px"><span style="font-size:11px;color:#71849c">Phone pop-up alerts</span><button class="btn btn-soft" style="font-size:11px;padding:7px 10px" data-enable-notifications>Enable alerts</button></div>'+(state.notifications.length?state.notifications.slice(0,30).map(function(n){return'<div class="notification-item '+(n.readAt?"":"unread")+'" data-notification-id="'+esc(n.id)+'" data-notification-order="'+esc(n.orderId||"")+'"><span class="notification-dot" style="'+(n.readAt?"background:#cbd6e2":"")+'"></span><div class="notification-copy">'+esc(n.text)+'<div class="notification-time">'+esc(n.at||"")+'</div></div></div>';}).join(""):'<div class="notification-empty">No notifications yet. New orders and delivery updates will appear here.</div>')+'</div></div><div class="profile-wrap"><button class="profile-trigger" data-action="profile-menu" aria-label="Open current user profile menu" aria-haspopup="true" aria-expanded="false"><span class="avatar">'+esc(currentUser.name.charAt(0))+'</span></button><div class="profile-menu hidden" id="profile-menu"><div class="profile-menu-head"><div class="profile-menu-name">'+esc(currentUser.name)+'</div><div class="profile-menu-role">'+(currentUser.role==="admin"?"Administrator":"Salesperson")+'</div></div>'+(currentUser.role==="admin"?'<button class="profile-menu-item" data-page="settings">'+icon("settings")+'<span>Settings</span></button>':'<button class="profile-menu-item" data-page="profile">'+icon("users")+'<span>My profile</span></button>')+'<button class="profile-menu-item" data-action="logout">'+icon("logout")+'<span>Sign out</span></button></div></div></div></header><section class="page" id="page-content">'+renderPage()+'</section><nav class="mobile-bottom">'+mobile+'<button class="mobile-nav" data-action="logout">'+icon("logout")+'<span>Logout</span></button></nav></main>';
       app.querySelectorAll("[data-page]").forEach(function(btn){btn.addEventListener("click",function(){setPage(btn.getAttribute("data-page"));});});
       app.querySelectorAll("[data-action]").forEach(function(btn){btn.addEventListener("click",function(){handleAction(btn.getAttribute("data-action"),btn);});});
       app.querySelectorAll("[data-order]").forEach(function(btn){btn.addEventListener("click",function(){openOrder(btn.getAttribute("data-order"));});});
@@ -183,6 +183,7 @@
       app.querySelectorAll("[data-delete-user]").forEach(function(btn){btn.addEventListener("click",function(e){e.stopPropagation();deleteSalesperson(btn.getAttribute("data-delete-user"));});});
       app.querySelectorAll("[data-notification-id]").forEach(function(item){item.addEventListener("click",function(){openNotification(item.getAttribute("data-notification-id"),item.getAttribute("data-notification-order"));});});
       const readAllButton=app.querySelector("[data-notifications-read-all]");if(readAllButton)readAllButton.addEventListener("click",markAllNotificationsRead);
+      const enableAlertsButton=app.querySelector("[data-enable-notifications]");if(enableAlertsButton)enableAlertsButton.addEventListener("click",enableMobileNotifications);
       app.querySelectorAll("[data-assign]").forEach(function(select){select.addEventListener("change",function(){assignOrder(select.getAttribute("data-assign"),select.value).catch(function(error){toast(error.message);});});});
       app.querySelectorAll("[data-status]").forEach(function(btn){btn.addEventListener("click",function(){updateOrderStatus(btn.getAttribute("data-status"),btn.getAttribute("data-next"));});});
       app.querySelectorAll("[data-search]").forEach(function(input){input.addEventListener("input",function(){searchTerm=input.value.toLowerCase();const old=input.selectionStart;render();const next=document.querySelector("[data-search]");if(next){next.focus();next.setSelectionRange(old,old);}});});
@@ -388,13 +389,36 @@
       try{await apiRequest("/api/users/"+encodeURIComponent(id),"PATCH",{pin:pin});await loadAccountState();render();toast("PIN updated for "+u.name+".",true);}catch(error){toast(error.message);}
     }
     let notificationPollTimer=null;
+    async function enableMobileNotifications(){
+      if(!("Notification" in window)){toast("This browser does not support phone notifications.");return;}
+      try{
+        const permission=await Notification.requestPermission();
+        if(permission!=="granted"){toast("Phone notifications are blocked. Allow notifications for WaterCart in browser settings.");return;}
+        toast("Phone pop-up alerts enabled on this device.",true);
+        const button=document.querySelector("[data-enable-notifications]");if(button)button.textContent="Alerts enabled";
+      }catch(error){toast("Could not enable phone notifications.");}
+    }
+    async function showMobileNotification(item){
+      if(!("Notification" in window)||Notification.permission!=="granted")return;
+      const title="WaterCart · "+(item.kind==="new_order"?"New order":item.kind==="assigned"?"Delivery assigned":"Order update");
+      const options={body:String(item.text||"You have a new WaterCart update."),icon:"/assets/watercart-icon.svg",badge:"/assets/watercart-icon.svg",tag:"watercart-"+String(item.id||Date.now()),data:{orderId:item.orderId||""}};
+      try{const registration=await navigator.serviceWorker.ready;await registration.showNotification(title,options);}
+      catch(error){try{new Notification(title,options);}catch(ignore){}}
+    }
     function startNotificationPolling(){
       if(notificationPollTimer)return;
       notificationPollTimer=setInterval(async function(){
         if(!currentUser||document.hidden)return;
-        const before=(state.notifications||[]).map(function(n){return n.id;}).join("|");
-        try{await loadAccountState();const after=(state.notifications||[]).map(function(n){return n.id;}).join("|");if(after!==before){render();toast("You have new WaterCart notifications.");}}
-        catch(error){console.warn("WaterCart background refresh failed:",error);}
+        const beforeIds=new Set((state.notifications||[]).map(function(n){return n.id;}));
+        try{
+          await loadAccountState();
+          const fresh=(state.notifications||[]).filter(function(n){return !beforeIds.has(n.id);});
+          if(fresh.length){
+            fresh.slice().reverse().forEach(function(item){showMobileNotification(item);});
+            render();
+            toast(fresh.length===1?"New WaterCart notification.":fresh.length+" new WaterCart notifications.");
+          }
+        }catch(error){console.warn("WaterCart background refresh failed:",error);}
       },20000);
     }
     function stopNotificationPolling(){if(notificationPollTimer){clearInterval(notificationPollTimer);notificationPollTimer=null;}}
@@ -416,7 +440,10 @@
         showApp();
       }catch(error){console.error("WaterCart session restore failed:",error);showLogin();}
     })();
-    if("serviceWorker" in navigator){window.addEventListener("load",function(){navigator.serviceWorker.register("/sw.js").catch(function(){/* Offline support is optional in preview environments. */});});}
+    if("serviceWorker" in navigator){
+      window.addEventListener("load",function(){navigator.serviceWorker.register("/sw.js").catch(function(){/* Offline support is optional in preview environments. */});});
+      navigator.serviceWorker.addEventListener("message",function(event){if(event.data&&event.data.type==="WATERCART_OPEN_ORDER"&&event.data.orderId&&currentUser){currentPage=currentUser.role==="admin"?"whatsapp":"deliveries";render();openOrder(event.data.orderId);}});
+    }
     document.addEventListener("keydown",function(e){if(e.key==="Escape")closeModal();});
   </script>
 </body>
