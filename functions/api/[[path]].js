@@ -50,6 +50,20 @@ async function requireAdmin(user) { return !!user && user.role === "admin"; }
 function orderFromRow(row) {
   return { id: row.id, customer: row.customer, phone: row.phone, address: row.address, lat: row.lat, lng: row.lng, items: JSON.parse(row.items_json || "[]"), rawMessage: row.raw_message, note: row.note, source: row.source, status: row.status, assignee: row.assignee_name || "", assigneeId: row.assignee_user_id || "", created: row.created_label || row.created_at };
 }
+async function notifyUsers(env, userIds, orderId, kind, message) {
+  const ids = [...new Set((userIds || []).filter(Boolean))];
+  if (!ids.length) return;
+  await env.DB.batch(ids.map(userId => env.DB.prepare("INSERT INTO notifications(id,user_id,order_id,kind,message) VALUES(?,?,?,?,?)").bind("ntf_" + randomHex(10), userId, orderId || null, kind, message)));
+}
+async function usersByRole(env, role) {
+  const rows = await env.DB.prepare("SELECT id FROM users WHERE role=? AND active=1").bind(role).all();
+  return (rows.results || []).map(row => row.id);
+}
+async function notificationEnabled(env, key) {
+  const row = await env.DB.prepare("SELECT value_json FROM settings WHERE key=?").bind(key).first();
+  if (!row) return true;
+  try { return JSON.parse(row.value_json) !== false; } catch { return true; }
+}
 async function getState(user, env) {
   let ordersQuery = "SELECT o.*,u.name AS assignee_name FROM orders o LEFT JOIN users u ON u.id=o.assignee_user_id ORDER BY o.created_at DESC";
   let ordersStmt = user.role === "admin" ? env.DB.prepare(ordersQuery) : env.DB.prepare(ordersQuery + " WHERE o.assignee_user_id=?").bind(user.id);
@@ -119,6 +133,15 @@ async function handle(request, env) {
   if (!user) return fail("Sign in required.", 401);
   if (path === "/api/me" && request.method === "GET") return json({ user: safeUser(user) });
   if (path === "/api/state" && request.method === "GET") return json(await getState(user, env));
+  if (path === "/api/notifications/read-all" && request.method === "POST") {
+    await env.DB.prepare("UPDATE notifications SET read_at=CURRENT_TIMESTAMP WHERE user_id=? AND read_at IS NULL").bind(user.id).run();
+    return json({ ok:true });
+  }
+  const notificationMatch = path.match(/^\/api\/notifications\/([A-Za-z0-9_-]+)\/read$/);
+  if (notificationMatch && request.method === "POST") {
+    await env.DB.prepare("UPDATE notifications SET read_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?").bind(notificationMatch[1], user.id).run();
+    return json({ ok:true });
+  }
 
   if (path === "/api/settings" && request.method === "PUT") {
     if (!(await requireAdmin(user))) return fail("Administrator access required.", 403);
@@ -140,7 +163,9 @@ async function handle(request, env) {
     const id = "WC"+next;
     await env.DB.prepare("INSERT INTO orders(id,customer,phone,address,items_json,raw_message,note,source,status,created_label) VALUES(?,?,?,?,?,?,?,?,?,?)")
       .bind(id,String(d.customer).trim(),String(d.phone).trim(),String(d.address||""),JSON.stringify(Array.isArray(d.items)?d.items:[]),String(d.rawMessage).trim(),String(d.note||""),"WhatsApp","Pending",new Date().toISOString()).run();
-    await env.DB.prepare("INSERT INTO notifications(id,user_id,order_id,kind,message) VALUES(?,NULL,?,'new_order',?)").bind("ntf_"+randomHex(10),id,"New WhatsApp order captured for "+String(d.customer).trim()).run();
+    if (await notificationEnabled(env, "notifyNewOrder")) {
+      await notifyUsers(env, await usersByRole(env, "admin"), id, "new_order", "New WhatsApp order captured: " + String(d.customer).trim() + " (" + id + ").");
+    }
     return json({ id }, 201);
   }
   if (orderMatch && request.method === "PATCH") {
@@ -148,11 +173,22 @@ async function handle(request, env) {
     const order = await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(id).first();
     if (!order) return fail("Order not found.",404);
     if (user.role === "sales" && order.assignee_user_id !== user.id) return fail("This order is not assigned to your account.",403);
-    const updates = [];
-    const add = (column,value) => updates.push(env.DB.prepare("UPDATE orders SET "+column+"=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(value,id));
+    const updates = [], add = (column,value) => updates.push(env.DB.prepare("UPDATE orders SET "+column+"=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(value,id));
     if (user.role === "admin") {
-      if (["Pending","Confirmed","Assigned","Out for Delivery","Delivered","Delivery Failed"].includes(d.status)) add("status",d.status);
-      if (Object.hasOwn(d,"assigneeUserId")) add("assignee_user_id",d.assigneeUserId || null);
+      if (Object.hasOwn(d,"status")) {
+        if (!["Pending","Confirmed","Assigned","Out for Delivery","Delivered","Delivery Failed"].includes(d.status)) return fail("Invalid order status.");
+        add("status",d.status);
+      }
+      if (Object.hasOwn(d,"assigneeUserId")) {
+        const targetId = d.assigneeUserId || null;
+        if (targetId) {
+          const target = await env.DB.prepare("SELECT id FROM users WHERE id=? AND role='sales' AND active=1").bind(targetId).first();
+          if (!target) return fail("Choose an active salesperson.");
+        }
+        add("assignee_user_id",targetId);
+        if (targetId && !Object.hasOwn(d,"status")) add("status","Assigned");
+        if (!targetId && order.status==="Assigned") add("status","Confirmed");
+      }
       for (const [key,col] of [["customer","customer"],["phone","phone"],["address","address"],["note","note"],["rawMessage","raw_message"]]) if (typeof d[key]==="string") add(col,d[key].slice(0,2000));
     } else {
       if (!["Out for Delivery","Delivered","Delivery Failed"].includes(d.status)) return fail("Salespersons can only update delivery status.",403);
@@ -160,6 +196,17 @@ async function handle(request, env) {
       if (typeof d.note==="string") add("note",d.note.slice(0,2000));
     }
     if (updates.length) await env.DB.batch(updates);
+    const nextAssignee = Object.hasOwn(d,"assigneeUserId") ? (d.assigneeUserId || null) : order.assignee_user_id;
+    const nextStatus = Object.hasOwn(d,"status") ? d.status : (Object.hasOwn(d,"assigneeUserId") ? (nextAssignee ? "Assigned" : "Confirmed") : order.status);
+    if (nextAssignee && nextAssignee !== order.assignee_user_id && await notificationEnabled(env,"notifyAssigned")) {
+      await notifyUsers(env,[nextAssignee],id,"assigned","Order "+id+" has been assigned to you for delivery.");
+    }
+    if (nextStatus !== order.status && await notificationEnabled(env,"notifyDeliveryUpdates")) {
+      const message = "Order "+id+" ("+order.customer+") status changed: "+nextStatus+".";
+      const admins = await usersByRole(env,"admin");
+      const recipients = user.role==="sales" ? admins : [nextAssignee].filter(Boolean);
+      await notifyUsers(env,recipients,id,"status_update",message);
+    }
     return json({ ok:true });
   }
 
