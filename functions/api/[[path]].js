@@ -93,10 +93,53 @@ function whatsappMessageText(message) {
 async function recordOrderEvent(env, orderId, message) {
   await env.DB.prepare("INSERT INTO notifications(id,user_id,order_id,kind,message) VALUES(?,NULL,?,?,?)").bind("evt_" + randomHex(10), orderId, "order_event", message).run();
 }
+
+async function ensurePushTable(env) {
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS push_subscriptions (endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, p256dh TEXT NOT NULL DEFAULT '', auth TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
+  await env.DB.prepare("CREATE INDEX IF NOT EXISTS push_subscriptions_user_idx ON push_subscriptions(user_id)").run();
+}
+function base64UrlEncode(value) {
+  const bytes=typeof value==="string"?encoder.encode(value):new Uint8Array(value);
+  let binary=""; for(let i=0;i<bytes.length;i+=0x8000) binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000));
+  return btoa(binary).replace(/=/g,"").replace(/\+/g,"-").replace(/\//g,"_");
+}
+function base64UrlDecode(value) {
+  const normalized=String(value).replace(/-/g,"+").replace(/_/g,"/");
+  const binary=atob(normalized+"=".repeat((4-normalized.length%4)%4));
+  return Uint8Array.from(binary,c=>c.charCodeAt(0));
+}
+let vapidSigningKeyPromise=null;
+async function createVapidToken(audience,env) {
+  if(!env.VAPID_PRIVATE_KEY||!env.VAPID_PUBLIC_KEY) throw new Error("Web Push VAPID keys are not configured.");
+  if(!vapidSigningKeyPromise) vapidSigningKeyPromise=crypto.subtle.importKey("pkcs8",base64UrlDecode(env.VAPID_PRIVATE_KEY),{name:"ECDSA",namedCurve:"P-256"},false,["sign"]);
+  const key=await vapidSigningKeyPromise, now=Math.floor(Date.now()/1000);
+  const header=base64UrlEncode(JSON.stringify({typ:"JWT",alg:"ES256"}));
+  const payload=base64UrlEncode(JSON.stringify({aud:audience,exp:now+43200,sub:env.VAPID_SUBJECT||"mailto:admin@watercart.pages.dev"}));
+  const unsigned=header+"."+payload;
+  const signature=await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},key,encoder.encode(unsigned));
+  return unsigned+"."+base64UrlEncode(signature);
+}
+async function sendPushToUser(env,userId) {
+  try {
+    if(!env.VAPID_PRIVATE_KEY||!env.VAPID_PUBLIC_KEY) return;
+    await ensurePushTable(env);
+    const rows=await env.DB.prepare("SELECT endpoint FROM push_subscriptions WHERE user_id=?").bind(userId).all();
+    await Promise.all((rows.results||[]).map(async row=>{
+      try {
+        const endpoint=new URL(row.endpoint), token=await createVapidToken(endpoint.origin,env);
+        const response=await fetch(row.endpoint,{method:"POST",headers:{"TTL":"60","Urgency":"high","Authorization":"vapid t="+token+", k="+env.VAPID_PUBLIC_KEY}});
+        if(response.status===404||response.status===410) await env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint=?").bind(row.endpoint).run();
+        else if(!response.ok) console.warn("WaterCart push delivery returned",response.status);
+      } catch(error) { console.warn("WaterCart push delivery failed:",error?.message||String(error)); }
+    }));
+  } catch(error) { console.warn("WaterCart push notification error:",error?.message||String(error)); }
+}
+
 async function notifyUsers(env, userIds, orderId, kind, message) {
   const ids = [...new Set((userIds || []).filter(Boolean))];
   if (!ids.length) return;
   await env.DB.batch(ids.map(userId => env.DB.prepare("INSERT INTO notifications(id,user_id,order_id,kind,message) VALUES(?,?,?,?,?)").bind("ntf_" + randomHex(10), userId, orderId || null, kind, message)));
+  await Promise.all(ids.map(userId => sendPushToUser(env, userId)));
 }
 async function usersByRole(env, role) {
   const rows = await env.DB.prepare("SELECT id FROM users WHERE role=? AND active=1").bind(role).all();
@@ -212,6 +255,26 @@ async function handle(request, env) {
   if (!user) return fail("Sign in required.", 401);
   if (path === "/api/me" && request.method === "GET") return json({ user: safeUser(user) });
   if (path === "/api/state" && request.method === "GET") return json(await getState(user, env));
+
+  if (path === "/api/push/public-key" && request.method === "GET") {
+    if (!env.VAPID_PUBLIC_KEY) return fail("Web Push is not configured yet. Add the VAPID public key in Cloudflare Pages settings.",503);
+    return json({publicKey:env.VAPID_PUBLIC_KEY});
+  }
+  if (path === "/api/push/subscribe" && request.method === "POST") {
+    const data=await bodyJson(request), sub=data?.subscription;
+    if(!sub||typeof sub.endpoint!=="string"||!sub.endpoint.startsWith("https://")||!sub.keys?.p256dh||!sub.keys?.auth) return fail("A valid browser push subscription is required.");
+    await ensurePushTable(env);
+    await env.DB.prepare("INSERT INTO push_subscriptions(endpoint,user_id,p256dh,auth,updated_at) VALUES(?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(endpoint) DO UPDATE SET user_id=excluded.user_id,p256dh=excluded.p256dh,auth=excluded.auth,updated_at=CURRENT_TIMESTAMP").bind(sub.endpoint,user.id,String(sub.keys.p256dh),String(sub.keys.auth)).run();
+    return json({ok:true});
+  }
+  if (path === "/api/push/unsubscribe" && request.method === "POST") {
+    const data=await bodyJson(request);
+    if(typeof data?.endpoint!=="string") return fail("A push endpoint is required.");
+    await ensurePushTable(env);
+    await env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint=? AND user_id=?").bind(data.endpoint,user.id).run();
+    return json({ok:true});
+  }
+
   if (path === "/api/notifications/read-all" && request.method === "POST") {
     await env.DB.prepare("UPDATE notifications SET read_at=CURRENT_TIMESTAMP WHERE (user_id=? OR user_id IS NULL) AND read_at IS NULL").bind(user.id).run();
     return json({ ok:true });
