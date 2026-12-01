@@ -48,7 +48,10 @@ async function authenticate(request, env) {
 }
 async function requireAdmin(user) { return !!user && user.role === "admin"; }
 function orderFromRow(row) {
-  return { id: row.id, customer: row.customer, phone: row.phone, address: row.address, lat: row.lat, lng: row.lng, items: JSON.parse(row.items_json || "[]"), rawMessage: row.raw_message, note: row.note, source: row.source, status: row.status, assignee: row.assignee_name || "", assigneeId: row.assignee_user_id || "", created: row.created_label || row.created_at };
+  return { id: row.id, customer: row.customer, phone: row.phone, address: row.address, lat: row.lat, lng: row.lng, items: JSON.parse(row.items_json || "[]"), rawMessage: row.raw_message, note: row.note, source: row.source, status: row.status, assignee: row.assignee_name || "", assigneeId: row.assignee_user_id || "", created: row.created_label || row.created_at, createdAt: row.created_at, updatedAt: row.updated_at };
+}
+async function recordOrderEvent(env, orderId, message) {
+  await env.DB.prepare("INSERT INTO notifications(id,user_id,order_id,kind,message) VALUES(?,NULL,?,?,?)").bind("evt_" + randomHex(10), orderId, "order_event", message).run();
 }
 async function notifyUsers(env, userIds, orderId, kind, message) {
   const ids = [...new Set((userIds || []).filter(Boolean))];
@@ -72,7 +75,7 @@ async function getState(user, env) {
   const [orderRows, settingRows, notificationRows, userRows] = await Promise.all([
     ordersStmt.all(),
     env.DB.prepare("SELECT key,value_json FROM settings").all(),
-    env.DB.prepare("SELECT id,kind,message,order_id,read_at,created_at FROM notifications WHERE user_id IS NULL OR user_id=? ORDER BY created_at DESC LIMIT 100").bind(user.id).all(),
+    env.DB.prepare("SELECT id,kind,message,order_id,read_at,created_at FROM notifications WHERE kind!='order_event' AND (user_id IS NULL OR user_id=?) ORDER BY created_at DESC LIMIT 100").bind(user.id).all(),
     user.role === "admin" ? env.DB.prepare("SELECT * FROM users ORDER BY name").all() : Promise.resolve({ results: [user] })
   ]);
   const settings = {};
@@ -163,10 +166,19 @@ async function handle(request, env) {
     const id = "WC"+next;
     await env.DB.prepare("INSERT INTO orders(id,customer,phone,address,items_json,raw_message,note,source,status,created_label) VALUES(?,?,?,?,?,?,?,?,?,?)")
       .bind(id,String(d.customer).trim(),String(d.phone).trim(),String(d.address||""),JSON.stringify(Array.isArray(d.items)?d.items:[]),String(d.rawMessage).trim(),String(d.note||""),"WhatsApp","Pending",new Date().toISOString()).run();
+    await recordOrderEvent(env, id, "Order created by " + user.name + " · Pending.");
     if (await notificationEnabled(env, "notifyNewOrder")) {
       await notifyUsers(env, await usersByRole(env, "admin"), id, "new_order", "New WhatsApp order captured: " + String(d.customer).trim() + " (" + id + ").");
     }
     return json({ id }, 201);
+  }
+  if (orderMatch && request.method === "GET") {
+    const id = orderMatch[1];
+    const order = await env.DB.prepare("SELECT id,assignee_user_id FROM orders WHERE id=?").bind(id).first();
+    if (!order) return fail("Order not found.",404);
+    if (user.role === "sales" && order.assignee_user_id !== user.id) return fail("This order is not assigned to your account.",403);
+    const rows = await env.DB.prepare("SELECT id,message,created_at FROM notifications WHERE order_id=? AND kind='order_event' ORDER BY created_at DESC LIMIT 100").bind(id).all();
+    return json({ history:(rows.results||[]).map(row=>({id:row.id,message:row.message,at:row.created_at})) });
   }
   if (orderMatch && request.method === "PATCH") {
     const id = orderMatch[1], d = await bodyJson(request);
@@ -174,11 +186,12 @@ async function handle(request, env) {
     const order = await env.DB.prepare("SELECT * FROM orders WHERE id=?").bind(id).first();
     if (!order) return fail("Order not found.",404);
     if (user.role === "sales" && order.assignee_user_id !== user.id) return fail("This order is not assigned to your account.",403);
-    const updates = [], add = (column,value) => updates.push(env.DB.prepare("UPDATE orders SET "+column+"=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(value,id));
+    const updates = [], changed = [];
+    const add = (column,value,label) => { updates.push(env.DB.prepare("UPDATE orders SET "+column+"=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(value,id)); changed.push(label); };
     if (user.role === "admin") {
       if (Object.hasOwn(d,"status")) {
         if (!["Pending","Confirmed","Assigned","Out for Delivery","Delivered","Delivery Failed"].includes(d.status)) return fail("Invalid order status.");
-        add("status",d.status);
+        add("status",d.status,"status → "+d.status);
       }
       if (Object.hasOwn(d,"assigneeUserId")) {
         const targetId = d.assigneeUserId || null;
@@ -186,17 +199,20 @@ async function handle(request, env) {
           const target = await env.DB.prepare("SELECT id FROM users WHERE id=? AND role='sales' AND active=1").bind(targetId).first();
           if (!target) return fail("Choose an active salesperson.");
         }
-        add("assignee_user_id",targetId);
-        if (targetId && !Object.hasOwn(d,"status")) add("status","Assigned");
-        if (!targetId && order.status==="Assigned") add("status","Confirmed");
+        add("assignee_user_id",targetId,"assignment → "+(targetId?"updated":"cleared"));
+        if (targetId && !Object.hasOwn(d,"status")) add("status","Assigned","status → Assigned");
+        if (!targetId && order.status==="Assigned") add("status","Confirmed","status → Confirmed");
       }
-      for (const [key,col] of [["customer","customer"],["phone","phone"],["address","address"],["note","note"],["rawMessage","raw_message"]]) if (typeof d[key]==="string") add(col,d[key].slice(0,2000));
+      for (const [key,col] of [["customer","customer"],["phone","phone"],["address","address"],["note","note"],["rawMessage","raw_message"]]) if (typeof d[key]==="string" && d[key] !== (order[col] || "")) add(col,d[key].slice(0,2000),key+" updated");
     } else {
       if (!["Out for Delivery","Delivered","Delivery Failed"].includes(d.status)) return fail("Salespersons can only update delivery status.",403);
-      add("status",d.status);
-      if (typeof d.note==="string") add("note",d.note.slice(0,2000));
+      add("status",d.status,"status → "+d.status);
+      if (typeof d.note==="string" && d.note !== (order.note || "")) add("note",d.note.slice(0,2000),"delivery note updated");
     }
-    if (updates.length) await env.DB.batch(updates);
+    if (updates.length) {
+      await env.DB.batch(updates);
+      await recordOrderEvent(env, id, user.name + ": " + changed.join("; "));
+    }
     const nextAssignee = Object.hasOwn(d,"assigneeUserId") ? (d.assigneeUserId || null) : order.assignee_user_id;
     const nextStatus = Object.hasOwn(d,"status") ? d.status : (Object.hasOwn(d,"assigneeUserId") ? (nextAssignee ? "Assigned" : "Confirmed") : order.status);
     if (nextAssignee && nextAssignee !== order.assignee_user_id && await notificationEnabled(env,"notifyAssigned")) {
