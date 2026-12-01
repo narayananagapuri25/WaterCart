@@ -189,26 +189,40 @@ async function encryptWebPush(subscription,serverPublicKey,payload) {
   return concatBytes(header,ciphertext);
 }
 async function sendPushToUser(env,userId,payload) {
+  const result={subscriptions:0,sent:0,failures:[]};
   try {
     await ensurePushTable(env);
     const [keys,rows]=await Promise.all([
       getVapidKeyPair(env),
       env.DB.prepare("SELECT endpoint,p256dh,auth FROM push_subscriptions WHERE user_id=?").bind(userId).all()
     ]);
+    result.subscriptions=(rows.results||[]).length;
     await Promise.all((rows.results||[]).map(async row=>{
       try {
         const endpoint=new URL(row.endpoint);
         const token=await createVapidToken(endpoint.origin,env,keys.privateKey);
-        const body=await encryptWebPush(row,keys.publicKey,{...payload,tag:"watercart-"+String(payload.orderId||"update")});
+        const body=await encryptWebPush(row,keys.public_key||keys.publicKey||keys.publicKey,{...payload,tag:"watercart-"+String(payload.orderId||"update")});
         const response=await fetch(row.endpoint,{method:"POST",headers:{
           "TTL":"60","Urgency":"high","Authorization":"vapid t="+token+", k="+keys.publicKey,
           "Content-Encoding":"aes128gcm","Content-Type":"application/octet-stream"
         },body});
-        if(response.status===404||response.status===410) await env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint=?").bind(row.endpoint).run();
-        else if(!response.ok) console.warn("WaterCart push delivery returned",response.status);
-      } catch(error) { console.warn("WaterCart push delivery failed:",error?.message||String(error)); }
+        if(response.status===404||response.status===410) {
+          await env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint=?").bind(row.endpoint).run();
+          result.failures.push("Subscription expired; enable alerts again on this device.");
+        } else if(!response.ok) {
+          result.failures.push("Push service returned HTTP "+response.status+".");
+          console.warn("WaterCart push delivery returned",response.status);
+        } else result.sent++;
+      } catch(error) {
+        result.failures.push(String(error?.message||error));
+        console.warn("WaterCart push delivery failed:",error?.message||String(error));
+      }
     }));
-  } catch(error) { console.warn("WaterCart push notification error:",error?.message||String(error)); }
+  } catch(error) {
+    result.failures.push(String(error?.message||error));
+    console.warn("WaterCart push notification error:",error?.message||String(error));
+  }
+  return result;
 }
 async function notifyUsers(env, userIds, orderId, kind, message) {
   const ids = [...new Set((userIds || []).filter(Boolean))];
@@ -348,6 +362,11 @@ async function handle(request, env) {
     await ensurePushTable(env);
     await env.DB.prepare("INSERT INTO push_subscriptions(endpoint,user_id,p256dh,auth,updated_at) VALUES(?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(endpoint) DO UPDATE SET user_id=excluded.user_id,p256dh=excluded.p256dh,auth=excluded.auth,updated_at=CURRENT_TIMESTAMP").bind(sub.endpoint,user.id,String(sub.keys.p256dh),String(sub.keys.auth)).run();
     return json({ok:true});
+  }
+  if (path === "/api/push/test" && request.method === "POST") {
+    const result=await sendPushToUser(env,user.id,{title:"WaterCart · Test alert",body:"Your phone can receive WaterCart notifications.",orderId:"test",url:"/"});
+    if(!result.subscriptions) return json({ok:false,subscriptions:0,sent:0,error:"No push subscription is saved for this login. Tap Enable alerts again."},409);
+    return json({ok:result.sent>0,...result});
   }
   if (path === "/api/push/unsubscribe" && request.method === "POST") {
     const data=await bodyJson(request);
