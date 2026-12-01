@@ -456,10 +456,10 @@ async function handle(request, env) {
     if (nextAssignee && nextAssignee !== order.assignee_user_id) {
       await notifyUsers(env,[...new Set([...await usersByRole(env,"admin"),nextAssignee])],id,"assigned","Order "+id+" has been assigned to "+(nextAssignee===order.assignee_user_id?"the salesperson":"a salesperson")+" for delivery.");
     }
-    if (nextStatus !== order.status && (user.role === "sales" || await notificationEnabled(env,"notifyDeliveryUpdates"))) {
+    if (nextStatus !== order.status) {
       const message = "Order "+id+" ("+order.customer+") status changed: "+nextStatus+".";
       const admins = await usersByRole(env,"admin");
-      const recipients = user.role==="sales" ? admins : [nextAssignee].filter(Boolean);
+      const recipients = [...new Set([...admins,...(user.role==="sales"?[]:[nextAssignee].filter(Boolean))])];
       if (recipients.length) await notifyUsers(env,recipients,id,"status_update",message);
     }
     return json({ ok:true });
