@@ -303,6 +303,18 @@ async function handle(request, env) {
     return json({ ok:true });
   }
 
+  if (orderMatch && request.method === "DELETE") {
+    if (!(await requireAdmin(user))) return fail("Administrator access required.",403);
+    const id = orderMatch[1];
+    const exists = await env.DB.prepare("SELECT id FROM orders WHERE id=?").bind(id).first();
+    if (!exists) return fail("Order not found.",404);
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM notifications WHERE order_id=?").bind(id),
+      env.DB.prepare("DELETE FROM orders WHERE id=?").bind(id)
+    ]);
+    return json({ok:true});
+  }
+
   if (path === "/api/users" && request.method === "POST") {
     if (!(await requireAdmin(user))) return fail("Administrator access required.",403);
     const d = await bodyJson(request);
@@ -314,6 +326,19 @@ async function handle(request, env) {
     return json({ id },201);
   }
   const userMatch = path.match(/^\/api\/users\/([A-Za-z0-9_-]+)$/);
+  if (userMatch && request.method === "DELETE") {
+    if (!(await requireAdmin(user))) return fail("Administrator access required.",403);
+    const targetId = userMatch[1];
+    const target = await env.DB.prepare("SELECT id,role FROM users WHERE id=?").bind(targetId).first();
+    if (!target || target.role !== "sales") return fail("Salesperson account not found.",404);
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(targetId),
+      env.DB.prepare("DELETE FROM notifications WHERE user_id=?").bind(targetId),
+      env.DB.prepare("UPDATE orders SET assignee_user_id=NULL,status=CASE WHEN status='Assigned' THEN 'Confirmed' ELSE status END,updated_at=CURRENT_TIMESTAMP WHERE assignee_user_id=?").bind(targetId),
+      env.DB.prepare("DELETE FROM users WHERE id=? AND role='sales'").bind(targetId)
+    ]);
+    return json({ok:true});
+  }
   if (userMatch && request.method === "PATCH") {
     if (!(await requireAdmin(user))) return fail("Administrator access required.",403);
     const targetId = userMatch[1], d = await bodyJson(request);
