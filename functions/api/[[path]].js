@@ -320,7 +320,7 @@ async function handle(request, env) {
           .bind(orderId,customer.slice(0,80),phone.slice(0,30),String(addressData.address||"").slice(0,500),addressData.lat,addressData.lng,"[]",messageText.slice(0,2000),"","WhatsApp","Pending",new Date().toISOString()).run();
         if ((inserted.meta?.changes || 0) !== 1) continue;
         await recordOrderEvent(env,orderId,"Order received automatically from WhatsApp · Pending.");
-        if (await notificationEnabled(env,"notifyNewOrder")) await notifyUsers(env,await usersByRole(env,"admin"),orderId,"new_order","New WhatsApp order received: "+customer+" ("+orderId+").");
+        await notifyUsers(env,await usersByRole(env,"admin"),orderId,"new_order","New WhatsApp order received: "+customer+" ("+orderId+").");
       }
     }
     return json({ok:true});
@@ -407,9 +407,7 @@ async function handle(request, env) {
     await env.DB.prepare("INSERT INTO orders(id,customer,phone,address,items_json,raw_message,note,source,status,created_label) VALUES(?,?,?,?,?,?,?,?,?,?)")
       .bind(id,String(d.customer).trim(),String(d.phone).trim(),String(d.address||""),JSON.stringify(Array.isArray(d.items)?d.items:[]),String(d.rawMessage).trim(),String(d.note||""),"WhatsApp","Pending",new Date().toISOString()).run();
     await recordOrderEvent(env, id, "Order created by " + user.name + " · Pending.");
-    if (await notificationEnabled(env, "notifyNewOrder")) {
-      await notifyUsers(env, await usersByRole(env, "admin"), id, "new_order", "New WhatsApp order captured: " + String(d.customer).trim() + " (" + id + ").");
-    }
+    await notifyUsers(env, await usersByRole(env, "admin"), id, "new_order", "New WhatsApp order captured: " + String(d.customer).trim() + " (" + id + ").");
     return json({ id }, 201);
   }
   if (orderMatch && request.method === "GET") {
@@ -455,8 +453,8 @@ async function handle(request, env) {
     }
     const nextAssignee = Object.hasOwn(d,"assigneeUserId") ? (d.assigneeUserId || null) : order.assignee_user_id;
     const nextStatus = Object.hasOwn(d,"status") ? d.status : (Object.hasOwn(d,"assigneeUserId") ? (nextAssignee ? "Assigned" : "Confirmed") : order.status);
-    if (nextAssignee && nextAssignee !== order.assignee_user_id && await notificationEnabled(env,"notifyAssigned")) {
-      await notifyUsers(env,[nextAssignee],id,"assigned","Order "+id+" has been assigned to you for delivery.");
+    if (nextAssignee && nextAssignee !== order.assignee_user_id) {
+      await notifyUsers(env,[...new Set([...await usersByRole(env,"admin"),nextAssignee])],id,"assigned","Order "+id+" has been assigned to "+(nextAssignee===order.assignee_user_id?"the salesperson":"a salesperson")+" for delivery.");
     }
     if (nextStatus !== order.status && (user.role === "sales" || await notificationEnabled(env,"notifyDeliveryUpdates"))) {
       const message = "Order "+id+" ("+order.customer+") status changed: "+nextStatus+".";
